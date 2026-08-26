@@ -39,20 +39,22 @@ def _fuzzy_contains(haystack, needle, threshold=0.75):
     return False
 
 
-def find_line_by_keyword(lines, keywords, threshold=0.75):
+def find_line_by_keyword(lines, keywords, threshold=0.75, exclude=()):
     """Return the best line matching any of `keywords`.
 
     An exact substring match anywhere in the document beats a fuzzy match,
     rather than simply taking the first line that clears the threshold.
 
-    Without that precedence a loose keyword hijacks a line another field owns
-    outright: "place of birth" scores 0.79 against "Date of Birth: 12/05/1990",
-    over the 0.75 threshold, so `address` would return the date of birth even
-    though an exact "Address:" line sits further down the card. Fuzzy matching
-    exists for OCR misreads ("Date cf Birth"), so it should only apply once no
-    label was read cleanly.
+    `exclude` carries the other fields' keywords, and a line holding one of
+    them outright is skipped during the fuzzy pass. Both rules exist for the
+    same measured reason: "place of birth" scores 0.79 against
+    "Date of Birth: 14/03/1990" — above the threshold — so without them
+    `address` returns the date of birth on any card whose address sits
+    elsewhere. Fuzzy matching cannot separate those two phrases, so a cleanly
+    read label always wins over a fuzzy one.
     """
     lowered = [(line, line["text"].lower()) for line in lines]
+    excluded = [k.lower() for k in exclude]
 
     for line, text in lowered:
         for keyword in keywords:
@@ -60,6 +62,10 @@ def find_line_by_keyword(lines, keywords, threshold=0.75):
                 return line
 
     for line, text in lowered:
+        # A line carrying another field's label outright is that field's line.
+        # Fuzzy matching is for misreads, and must never overrule a clean read.
+        if any(other in text for other in excluded):
+            continue
         for keyword in keywords:
             if _fuzzy_contains(text, keyword, threshold=threshold):
                 return line
@@ -95,19 +101,33 @@ def value_after_keyword_prefix(text, keywords):
     Handles OCR runs that drop the separator glyph entirely, e.g. "ID
     NoCM12345678AB9C" instead of "ID No: CM12345678AB9C" — a real PP-OCR
     artifact on tightly-kerned label/value pairs, not just a hypothetical.
+
+    Only *maximal* keywords are considered: one that is a substring of another
+    matching keyword is ignored. Without that, "exp" matches inside the word
+    "EXPIRY" on a line reading "DATE OF EXPIRY" and returns "IRY" as the expiry
+    date. The longer "expiry" also matches, leaves no remainder, and correctly
+    defers to the value on the line below.
     """
     lowered = text.lower()
-    for keyword in keywords:
+    present = [k for k in keywords if k.lower() in lowered]
+    maximal = [
+        keyword
+        for keyword in present
+        if not any(
+            keyword.lower() != other.lower() and keyword.lower() in other.lower()
+            for other in present
+        )
+    ]
+
+    for keyword in sorted(maximal, key=len, reverse=True):
         index = lowered.find(keyword.lower())
-        if index == -1:
-            continue
         rest = text[index + len(keyword) :].lstrip(" :-.\t").strip()
         if rest:
             return rest
     return None
 
 
-def extract_field_by_keyword(lines, keywords, threshold=0.75):
+def extract_field_by_keyword(lines, keywords, threshold=0.75, exclude=()):
     """Find a field's value near a keyword-labelled line.
 
     Tries, in order: text after a separator on the label line itself, text
@@ -115,7 +135,9 @@ def extract_field_by_keyword(lines, keywords, threshold=0.75):
     then the nearest line below the label. Returns None if no label line
     matches.
     """
-    label_line = find_line_by_keyword(lines, keywords, threshold=threshold)
+    label_line = find_line_by_keyword(
+        lines, keywords, threshold=threshold, exclude=exclude
+    )
     if label_line is None:
         return None
 
@@ -170,9 +192,11 @@ def empty_field():
     return {"value": None, "confidence": 0.0, "matched_by": None}
 
 
-def resolve_field(lines, keywords, fallback_pattern=None, threshold=0.75):
+def resolve_field(lines, keywords, fallback_pattern=None, threshold=0.75, exclude=()):
     """Try keyword-anchored extraction first, then a regex fallback."""
-    result = extract_field_by_keyword(lines, keywords, threshold=threshold)
+    result = extract_field_by_keyword(
+        lines, keywords, threshold=threshold, exclude=exclude
+    )
     if result:
         return result
     if fallback_pattern is not None:
@@ -180,3 +204,13 @@ def resolve_field(lines, keywords, fallback_pattern=None, threshold=0.75):
         if result:
             return result
     return empty_field()
+
+
+def competing_keywords(field_keywords, key):
+    """Every other field's keywords, so `key` cannot fuzzy-steal their lines."""
+    return [
+        keyword
+        for other, keywords in field_keywords.items()
+        if other != key
+        for keyword in keywords
+    ]

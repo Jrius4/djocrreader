@@ -1,6 +1,6 @@
 import re
 
-from .base import empty_field, extract_date, resolve_field
+from .base import competing_keywords, empty_field, extract_date, resolve_field
 
 LICENSE_NUMBER_PATTERN = re.compile(r"\b[A-Z0-9]{6,16}\b")
 LICENSE_CLASS_PATTERN = re.compile(r"\bCLASS[:\s]*([A-Z0-9]{1,3})\b", re.IGNORECASE)
@@ -19,20 +19,36 @@ FIELD_KEYWORDS = {
 def parse(lines):
     """Extract driver's-license fields from a PaddleOCR line list."""
     fields = {
-        "full_name": resolve_field(lines, FIELD_KEYWORDS["full_name"]),
+        "full_name": resolve_field(
+            lines,
+            FIELD_KEYWORDS["full_name"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "full_name"),
+        ),
         "license_number": resolve_field(
             lines,
             FIELD_KEYWORDS["license_number"],
             fallback_pattern=LICENSE_NUMBER_PATTERN,
         ),
-        "date_of_birth": resolve_field(lines, FIELD_KEYWORDS["date_of_birth"]),
-        "expiry_date": resolve_field(lines, FIELD_KEYWORDS["expiry_date"]),
+        "date_of_birth": resolve_field(
+            lines,
+            FIELD_KEYWORDS["date_of_birth"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "date_of_birth"),
+        ),
+        "expiry_date": resolve_field(
+            lines,
+            FIELD_KEYWORDS["expiry_date"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "expiry_date"),
+        ),
         "license_class": resolve_field(
             lines,
             FIELD_KEYWORDS["license_class"],
             fallback_pattern=LICENSE_CLASS_PATTERN,
         ),
-        "address": resolve_field(lines, FIELD_KEYWORDS["address"]),
+        "address": resolve_field(
+            lines,
+            FIELD_KEYWORDS["address"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "address"),
+        ),
     }
 
     # Dates: if keyword matching missed either date, fall back to the

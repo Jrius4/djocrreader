@@ -1,6 +1,6 @@
 import re
 
-from .base import empty_field, resolve_field
+from .base import competing_keywords, empty_field, resolve_field
 
 ID_NUMBER_PATTERN = re.compile(r"\b[A-Z0-9]{6,16}\b")
 SEX_PATTERN = re.compile(r"\b(MALE|FEMALE|[MF])\b", re.IGNORECASE)
@@ -18,16 +18,38 @@ FIELD_KEYWORDS = {
 def parse(lines):
     """Extract national-ID fields from a PaddleOCR line list."""
     fields = {
-        "full_name": resolve_field(lines, FIELD_KEYWORDS["full_name"]),
+        "full_name": resolve_field(
+            lines,
+            FIELD_KEYWORDS["full_name"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "full_name"),
+        ),
         "id_number": resolve_field(
-            lines, FIELD_KEYWORDS["id_number"], fallback_pattern=ID_NUMBER_PATTERN
+            lines,
+            FIELD_KEYWORDS["id_number"],
+            fallback_pattern=ID_NUMBER_PATTERN,
+            exclude=competing_keywords(FIELD_KEYWORDS, "id_number"),
         ),
-        "date_of_birth": resolve_field(lines, FIELD_KEYWORDS["date_of_birth"]),
+        "date_of_birth": resolve_field(
+            lines,
+            FIELD_KEYWORDS["date_of_birth"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "date_of_birth"),
+        ),
         "sex": resolve_field(
-            lines, FIELD_KEYWORDS["sex"], fallback_pattern=SEX_PATTERN
+            lines,
+            FIELD_KEYWORDS["sex"],
+            fallback_pattern=SEX_PATTERN,
+            exclude=competing_keywords(FIELD_KEYWORDS, "sex"),
         ),
-        "date_of_issue": resolve_field(lines, FIELD_KEYWORDS["date_of_issue"]),
-        "address": resolve_field(lines, FIELD_KEYWORDS["address"]),
+        "date_of_issue": resolve_field(
+            lines,
+            FIELD_KEYWORDS["date_of_issue"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "date_of_issue"),
+        ),
+        "address": resolve_field(
+            lines,
+            FIELD_KEYWORDS["address"],
+            exclude=competing_keywords(FIELD_KEYWORDS, "address"),
+        ),
     }
 
     # date_of_birth/date_of_issue keyword matches sometimes land on a line
