@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
+
 from django.test import SimpleTestCase
 
 from scans.ocr.pdf import PdfRenderError, render_pdf_pages
@@ -30,3 +33,31 @@ class RenderPdfPagesTests(SimpleTestCase):
 
         with self.assertRaises(PdfRenderError):
             render_pdf_pages(pdf_bytes)
+
+    def test_empty_pdf_raises_pdf_render_error_and_closes_document(self):
+        document = Mock(is_encrypted=False, page_count=0)
+
+        with patch("scans.ocr.pdf.pymupdf.open", return_value=document):
+            with self.assertRaisesRegex(PdfRenderError, "no pages"):
+                render_pdf_pages(b"empty")
+
+        document.close.assert_called_once_with()
+
+    def test_alpha_pixmap_is_converted_to_rgb(self):
+        pixmap = SimpleNamespace(
+            alpha=1,
+            width=1,
+            height=1,
+            samples=bytes([255, 0, 0, 128]),
+        )
+        page = Mock()
+        page.get_pixmap.return_value = pixmap
+        document = MagicMock(is_encrypted=False, page_count=1)
+        document.__iter__.return_value = iter([page])
+
+        with patch("scans.ocr.pdf.pymupdf.open", return_value=document):
+            pages = render_pdf_pages(b"pdf", dpi=150)
+
+        self.assertEqual(pages[0].mode, "RGB")
+        page.get_pixmap.assert_called_once_with(dpi=150)
+        document.close.assert_called_once_with()

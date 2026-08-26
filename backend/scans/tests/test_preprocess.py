@@ -1,8 +1,11 @@
+from io import BytesIO
+from unittest.mock import patch
+
 import numpy as np
 from django.test import SimpleTestCase
 from PIL import Image, ImageDraw
 
-from scans.ocr.preprocess import _deskew, preprocess_for_ocr
+from scans.ocr.preprocess import _deskew, load_and_normalize, preprocess_for_ocr
 
 
 def _build_test_image():
@@ -14,6 +17,16 @@ def _build_test_image():
 
 
 class PreprocessForOcrTests(SimpleTestCase):
+    def test_loads_non_rgb_image_as_rgb(self):
+        image_bytes = BytesIO()
+        Image.new("L", (20, 10), color=128).save(image_bytes, format="PNG")
+        image_bytes.seek(0)
+
+        result = load_and_normalize(image_bytes)
+
+        self.assertEqual(result.mode, "RGB")
+        self.assertEqual(result.size, (20, 10))
+
     def test_returns_binary_grayscale_array_same_size_as_input(self):
         image = _build_test_image()
 
@@ -52,6 +65,24 @@ class DeskewTests(SimpleTestCase):
         # Unchanged, not turned on its side.
         self.assertEqual(result.shape, gray.shape)
         np.testing.assert_array_equal(result, gray)
+
+    def test_blank_image_is_unchanged(self):
+        gray = np.full((20, 40), 255, dtype=np.uint8)
+
+        result = _deskew(gray)
+
+        self.assertIs(result, gray)
+
+    def test_normalizes_legacy_negative_angle(self):
+        gray = self._gray(_build_test_image())
+
+        with patch(
+            "scans.ocr.preprocess.cv2.minAreaRect",
+            return_value=((200, 100), (300, 120), -80),
+        ):
+            result = _deskew(gray)
+
+        self.assertEqual(result.shape, gray.shape)
 
     def test_skewed_image_is_straightened_in_both_directions(self):
         for degrees in (-6, 6):
