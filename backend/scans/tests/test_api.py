@@ -3,6 +3,8 @@
 These deliberately cover only the paths that reject before OCR runs, so the
 suite stays runnable without a tesseract binary installed.
 """
+from unittest.mock import patch
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
@@ -106,6 +108,44 @@ class BackSideUploadTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("smaller than 10MB", response.json()["back_file"][0])
+
+
+class ProcessingErrorTests(TestCase):
+    def test_unreadable_image_returns_client_error_and_records_failed_scan(self):
+        response = self.client.post(
+            URL, {"file": _upload("id.jpg"), "document_type": "national_id"}
+        )
+
+        self.assertEqual(response.status_code, 400)
+        body = response.json()
+        self.assertEqual(body["error"], "invalid_document")
+        self.assertEqual(
+            Scan.objects.get(pk=body["scan_id"]).error_message,
+            "Uploaded file is not a readable image.",
+        )
+
+    @patch("scans.views._read_document", side_effect=RuntimeError("engine failure"))
+    def test_unexpected_processing_error_is_logged(self, _read_document):
+        with self.assertLogs("scans.views", level="ERROR") as logs:
+            response = self.client.post(
+                URL, {"file": _upload("id.jpg"), "document_type": "national_id"}
+            )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["error"], "ocr_failed")
+        self.assertTrue(any("OCR processing failed" in entry for entry in logs.output))
+
+    @patch("scans.views._persist", side_effect=RuntimeError("database failure"))
+    def test_persistence_error_is_logged_and_propagated(self, _persist):
+        with self.assertLogs("scans.views", level="ERROR") as logs:
+            with self.assertRaisesRegex(RuntimeError, "database failure"):
+                self.client.post(
+                    URL, {"file": _upload("id.jpg"), "document_type": "national_id"}
+                )
+
+        self.assertTrue(
+            any("Failed to persist OCR result" in entry for entry in logs.output)
+        )
 
 
 class ReadOnlyEndpointTests(TestCase):

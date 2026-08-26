@@ -1,6 +1,11 @@
 from django.test import SimpleTestCase
 
-from scans.ocr.parsers import drivers_license, national_id
+from scans.ocr.parsers import (
+    UnsupportedDocumentTypeError,
+    drivers_license,
+    national_id,
+    parse_fields,
+)
 
 from .fixtures.sample_lines import (
     DRIVERS_LICENSE_LINES,
@@ -46,3 +51,9 @@ class FuzzyKeywordMatchingTests(SimpleTestCase):
 
         # "Date cf Birth" (OCR misread of "Date of Birth") should still match.
         self.assertEqual(fields["date_of_birth"]["value"], "07/07/1999")
+
+
+class ParserDispatchTests(SimpleTestCase):
+    def test_unknown_document_type_is_not_silently_ignored(self):
+        with self.assertRaisesRegex(UnsupportedDocumentTypeError, "passport"):
+            parse_fields("passport", [])

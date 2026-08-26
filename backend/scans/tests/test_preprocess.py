@@ -1,8 +1,15 @@
+from io import BytesIO
+
 import numpy as np
 from django.test import SimpleTestCase
 from PIL import Image, ImageDraw
 
-from scans.ocr.preprocess import _deskew, preprocess_for_ocr
+from scans.ocr.preprocess import (
+    ImageLoadError,
+    _deskew,
+    load_and_normalize,
+    preprocess_for_ocr,
+)
 
 
 def _build_test_image():
@@ -30,6 +37,14 @@ class PreprocessForOcrTests(SimpleTestCase):
         result = preprocess_for_ocr(image)
 
         self.assertEqual(result.ndim, 2)
+
+
+class LoadAndNormalizeTests(SimpleTestCase):
+    def test_unreadable_image_raises_domain_error_with_cause(self):
+        with self.assertRaises(ImageLoadError) as raised:
+            load_and_normalize(BytesIO(b"not an image"))
+
+        self.assertIsInstance(raised.exception.__cause__, OSError)
 
 
 class DeskewTests(SimpleTestCase):

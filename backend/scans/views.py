@@ -2,7 +2,6 @@ import logging
 import os
 import time
 
-from PIL import UnidentifiedImageError
 from rest_framework import status, viewsets
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
@@ -14,7 +13,7 @@ from .ocr.engine import run_ocr
 from .ocr.merge import merge_field_candidates, overall_confidence
 from .ocr.parsers import parse_fields
 from .ocr.pdf import PdfRenderError, render_pdf_pages
-from .ocr.preprocess import load_and_normalize, preprocess_for_ocr
+from .ocr.preprocess import ImageLoadError, load_and_normalize, preprocess_for_ocr
 from .serializers import ScanCreateSerializer, ScanDetailSerializer, ScanListSerializer
 
 logger = logging.getLogger(__name__)
@@ -152,9 +151,9 @@ class ScanViewSet(viewsets.ModelViewSet):
             scan.error_message = str(exc)
             error_code = "invalid_document"
             error_status = status.HTTP_400_BAD_REQUEST
-        except UnidentifiedImageError:
+        except ImageLoadError as exc:
             scan.status = Scan.Status.FAILED
-            scan.error_message = "Uploaded file is not a readable image."
+            scan.error_message = str(exc)
             error_code = "invalid_document"
             error_status = status.HTTP_400_BAD_REQUEST
         except Exception:
@@ -165,7 +164,11 @@ class ScanViewSet(viewsets.ModelViewSet):
             error_status = status.HTTP_500_INTERNAL_SERVER_ERROR
         finally:
             scan.processing_time_ms = int((time.monotonic() - started_at) * 1000)
-            _persist(scan, fields, readings)
+            try:
+                _persist(scan, fields, readings)
+            except Exception:
+                logger.exception("Failed to persist OCR result for scan %s", scan.pk)
+                raise
 
         if error_code is not None:
             return Response(
