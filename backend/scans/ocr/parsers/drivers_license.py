@@ -1,46 +1,39 @@
 import re
 
-from .base import empty_field, extract_date, resolve_field
+from .base import (
+    ADDRESS_KEYWORDS,
+    DATE_OF_BIRTH_KEYWORDS,
+    DOCUMENT_NUMBER_PATTERN,
+    NAME_KEYWORDS,
+    FieldSpec,
+    parse_document,
+)
 
-LICENSE_NUMBER_PATTERN = re.compile(r"\b[A-Z0-9]{6,16}\b")
 LICENSE_CLASS_PATTERN = re.compile(r"\bCLASS[:\s]*([A-Z0-9]{1,3})\b", re.IGNORECASE)
 
-FIELD_KEYWORDS = {
-    "full_name": ["name", "surname", "full name"],
-    "license_number": ["license no", "licence no", "dl no", "license number"],
-    "date_of_birth": ["date of birth", "dob", "d.o.b", "born"],
-    "expiry_date": ["expiry", "expiration", "valid until", "exp date"],
-    "license_class": ["class", "category"],
-    "address": ["address", "residence"],
-}
+# Listed in the order the fields appear on the licence.
+FIELD_SPECS = (
+    FieldSpec("full_name", NAME_KEYWORDS),
+    FieldSpec(
+        "license_number",
+        ("license no", "licence no", "dl no", "license number"),
+        fallback_pattern=DOCUMENT_NUMBER_PATTERN,
+    ),
+    FieldSpec("date_of_birth", DATE_OF_BIRTH_KEYWORDS, is_date=True),
+    FieldSpec(
+        "expiry_date",
+        ("expiry", "expiration", "valid until", "exp date"),
+        is_date=True,
+    ),
+    FieldSpec(
+        "license_class",
+        ("class", "category"),
+        fallback_pattern=LICENSE_CLASS_PATTERN,
+    ),
+    FieldSpec("address", ADDRESS_KEYWORDS),
+)
 
 
 def parse(lines):
-    """Extract driver's-license fields from a PaddleOCR line list."""
-    fields = {
-        "full_name": resolve_field(lines, FIELD_KEYWORDS["full_name"]),
-        "license_number": resolve_field(
-            lines,
-            FIELD_KEYWORDS["license_number"],
-            fallback_pattern=LICENSE_NUMBER_PATTERN,
-        ),
-        "date_of_birth": resolve_field(lines, FIELD_KEYWORDS["date_of_birth"]),
-        "expiry_date": resolve_field(lines, FIELD_KEYWORDS["expiry_date"]),
-        "license_class": resolve_field(
-            lines,
-            FIELD_KEYWORDS["license_class"],
-            fallback_pattern=LICENSE_CLASS_PATTERN,
-        ),
-        "address": resolve_field(lines, FIELD_KEYWORDS["address"]),
-    }
-
-    # Dates: if keyword matching missed either date, fall back to the
-    # generic date scanner, preferring not to duplicate the same value.
-    if fields["date_of_birth"]["value"] is None:
-        fields["date_of_birth"] = extract_date(lines) or empty_field()
-    if fields["expiry_date"]["value"] is None:
-        candidate = extract_date(lines)
-        if candidate and candidate["value"] != fields["date_of_birth"]["value"]:
-            fields["expiry_date"] = candidate
-
-    return fields
+    """Extract driver's-license fields from a normalized OCR line list."""
+    return parse_document(lines, FIELD_SPECS)

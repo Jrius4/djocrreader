@@ -10,11 +10,20 @@ sorted top-to-bottom, and returns a dict of:
     {field_name: {"value": str | None, "confidence": float, "matched_by": str | None}}
 """
 import re
+from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 DATE_PATTERN = re.compile(
     r"\b(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2})\b"
 )
+
+# Labels and patterns every document type shares. A national ID and a
+# licence carry the same name, birth date and address panels, and their
+# number is the same unanchored token either way.
+NAME_KEYWORDS = ("name", "surname", "full name")
+DATE_OF_BIRTH_KEYWORDS = ("date of birth", "dob", "d.o.b", "born")
+ADDRESS_KEYWORDS = ("address", "residence")
+DOCUMENT_NUMBER_PATTERN = re.compile(r"\b[A-Z0-9]{6,16}\b")
 
 
 def _line_y(line):
@@ -89,6 +98,14 @@ def value_after_keyword_prefix(text, keywords):
     return None
 
 
+def make_field(value, confidence, matched_by):
+    return {"value": value, "confidence": confidence, "matched_by": matched_by}
+
+
+def empty_field():
+    return make_field(None, 0.0, None)
+
+
 def extract_field_by_keyword(lines, keywords, threshold=0.75):
     """Find a field's value near a keyword-labelled line.
 
@@ -105,33 +122,14 @@ def extract_field_by_keyword(lines, keywords, threshold=0.75):
         label_line["text"]
     ) or value_after_keyword_prefix(label_line["text"], keywords)
     if same_line_value:
-        return {
-            "value": same_line_value,
-            "confidence": label_line["confidence"],
-            "matched_by": "keyword",
-        }
+        return make_field(same_line_value, label_line["confidence"], "keyword")
 
     candidates = find_lines_below(lines, label_line, max_lines=1)
     if candidates:
         value_line = candidates[0]
-        return {
-            "value": value_line["text"].strip(),
-            "confidence": value_line["confidence"],
-            "matched_by": "keyword",
-        }
-    return None
-
-
-def extract_date(lines):
-    """Fallback: find the first line that looks like a date, anywhere."""
-    for line in lines:
-        match = DATE_PATTERN.search(line["text"])
-        if match:
-            return {
-                "value": match.group(0),
-                "confidence": line["confidence"],
-                "matched_by": "pattern",
-            }
+        return make_field(
+            value_line["text"].strip(), value_line["confidence"], "keyword"
+        )
     return None
 
 
@@ -140,16 +138,13 @@ def extract_regex(lines, pattern):
     for line in lines:
         match = pattern.search(line["text"])
         if match:
-            return {
-                "value": match.group(0),
-                "confidence": line["confidence"],
-                "matched_by": "pattern",
-            }
+            return make_field(match.group(0), line["confidence"], "pattern")
     return None
 
 
-def empty_field():
-    return {"value": None, "confidence": 0.0, "matched_by": None}
+def extract_date(lines):
+    """Fallback: find the first line that looks like a date, anywhere."""
+    return extract_regex(lines, DATE_PATTERN)
 
 
 def resolve_field(lines, keywords, fallback_pattern=None, threshold=0.75):
@@ -162,3 +157,54 @@ def resolve_field(lines, keywords, fallback_pattern=None, threshold=0.75):
         if result:
             return result
     return empty_field()
+
+
+@dataclass(frozen=True)
+class FieldSpec:
+    """How to find one field: its labels, and how to guess without them.
+
+    `is_date` opts the field into the date fallback below.
+    """
+
+    key: str
+    keywords: tuple[str, ...]
+    fallback_pattern: re.Pattern | None = None
+    is_date: bool = False
+
+
+def _fill_missing_dates(fields, specs, lines):
+    """Fill date fields the keyword path missed with the first date on the page.
+
+    A date label sometimes sits on a line carrying no date of its own (the
+    label line alone), so the generic scanner is the last resort. It always
+    returns the *first* date it sees, so a value already claimed by an
+    earlier date field is not handed to a later one as well.
+    """
+    taken = {
+        fields[spec.key]["value"]
+        for spec in specs
+        if spec.is_date and fields[spec.key]["value"]
+    }
+    for spec in specs:
+        if not spec.is_date or fields[spec.key]["value"] is not None:
+            continue
+        candidate = extract_date(lines)
+        if candidate and candidate["value"] not in taken:
+            fields[spec.key] = candidate
+            taken.add(candidate["value"])
+
+
+def parse_document(lines, specs):
+    """Resolve every spec against `lines`, in the order the specs are given.
+
+    Result order is document order, which the storage layer preserves, so
+    the specs should be listed the way the fields appear on the document.
+    """
+    fields = {
+        spec.key: resolve_field(
+            lines, spec.keywords, fallback_pattern=spec.fallback_pattern
+        )
+        for spec in specs
+    }
+    _fill_missing_dates(fields, specs, lines)
+    return fields

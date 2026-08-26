@@ -1,20 +1,11 @@
 """Tests for the relational storage of readings and extracted fields."""
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from scans.models import Scan, ScanField, ScanReading
 from scans.serializers import ScanDetailSerializer
 
-from .fixtures.text_image import render_text_image_bytes
-
-URL = "/api/scans/"
-
-
-def make_scan(**kwargs):
-    return Scan.objects.create(
-        file="scans/x.jpg", document_type="national_id", **kwargs
-    )
+from .fixtures.factories import SCANS_URL, image_upload, make_scan, upload
 
 
 class ConstraintTests(TestCase):
@@ -103,17 +94,12 @@ class SerializerDerivationTests(TestCase):
 class UploadPersistenceTests(TestCase):
     """End-to-end: an upload writes rows, not a JSON blob. Needs tesseract."""
 
-    def _image(self, lines, name):
-        return SimpleUploadedFile(
-            name, render_text_image_bytes(lines), content_type="image/png"
-        )
-
     def test_upload_stores_a_row_per_field_and_per_side(self):
-        response = self.client.post(URL, {
-            "file": self._image(
+        response = self.client.post(SCANS_URL, {
+            "file": image_upload(
                 ["Surname: MUKASA", "ID No: CM12345678AB9C"], "front.png"
             ),
-            "back_file": self._image(["Address: 12 KAMPALA ROAD"], "back.png"),
+            "back_file": image_upload(["Address: 12 KAMPALA ROAD"], "back.png"),
             "document_type": "national_id",
         })
         self.assertEqual(response.status_code, 201)
@@ -139,8 +125,8 @@ class UploadPersistenceTests(TestCase):
     def test_fields_are_queryable_across_scans(self):
         """The point of the table: look a value up without unpacking JSON."""
         for _ in range(2):
-            self.client.post(URL, {
-                "file": self._image(["ID No: CM12345678AB9C"], "front.png"),
+            self.client.post(SCANS_URL, {
+                "file": image_upload(["ID No: CM12345678AB9C"], "front.png"),
                 "document_type": "national_id",
             })
 
@@ -149,8 +135,8 @@ class UploadPersistenceTests(TestCase):
         self.assertEqual(matches.count(), 2)
 
     def test_a_failed_scan_persists_with_no_fields(self):
-        response = self.client.post(URL, {
-            "file": SimpleUploadedFile("broken.pdf", b"not a pdf", "application/pdf"),
+        response = self.client.post(SCANS_URL, {
+            "file": upload("broken.pdf", b"not a pdf", "application/pdf"),
             "document_type": "national_id",
         })
         self.assertEqual(response.status_code, 400)

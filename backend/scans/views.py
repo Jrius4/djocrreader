@@ -1,5 +1,4 @@
 import logging
-import os
 import time
 
 from PIL import UnidentifiedImageError
@@ -9,6 +8,7 @@ from rest_framework.response import Response
 
 from django.db import transaction
 
+from .files import is_pdf
 from .models import Scan, ScanField, ScanReading
 from .ocr.engine import run_ocr
 from .ocr.merge import merge_field_candidates, overall_confidence
@@ -23,14 +23,10 @@ LOW_CONFIDENCE_THRESHOLD = 0.6
 PDF_RENDER_DPI = 200
 
 
-def _is_pdf(uploaded):
-    return os.path.splitext(uploaded.name)[1].lower() == ".pdf"
-
-
 def _render_pages(uploaded):
     """Return the list of PIL images to OCR — one per PDF page, else one image."""
     uploaded.seek(0)
-    if _is_pdf(uploaded):
+    if is_pdf(uploaded.name):
         return render_pdf_pages(uploaded.read(), dpi=PDF_RENDER_DPI)
     return [load_and_normalize(uploaded)]
 
