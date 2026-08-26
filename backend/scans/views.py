@@ -1,26 +1,29 @@
 import logging
+import mimetypes
 import os
 import time
-
-from PIL import UnidentifiedImageError
-from rest_framework import status, viewsets
-from rest_framework.parsers import MultiPartParser
-from rest_framework.response import Response
+from pathlib import Path
 
 from django.db import transaction
+from django.http import FileResponse, Http404
+from PIL import UnidentifiedImageError
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import MultiPartParser
+from rest_framework.response import Response
 
 from .models import Scan, ScanField, ScanReading
 from .ocr.engine import run_ocr
 from .ocr.merge import merge_field_candidates, overall_confidence
 from .ocr.parsers import parse_fields
-from .ocr.pdf import PdfRenderError, render_pdf_pages
+from .ocr.pdf import DEFAULT_DPI, PdfRenderError, render_pdf_pages
 from .ocr.preprocess import load_and_normalize, preprocess_for_ocr
 from .serializers import ScanCreateSerializer, ScanDetailSerializer, ScanListSerializer
 
 logger = logging.getLogger(__name__)
 
 LOW_CONFIDENCE_THRESHOLD = 0.6
-PDF_RENDER_DPI = 200
+PDF_RENDER_DPI = DEFAULT_DPI
 
 
 def _is_pdf(uploaded):
@@ -97,10 +100,13 @@ class ScanViewSet(viewsets.ModelViewSet):
     queryset = Scan.objects.all()
 
     def get_queryset(self):
-        # The detail shape reads both related sets; the list shape reads neither.
+        queryset = Scan.objects.all()
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(owner=self.request.user)
         if self.action == "list":
-            return Scan.objects.all()
-        return Scan.objects.prefetch_related("fields", "readings")
+            return queryset
+        return queryset.prefetch_related("fields", "readings")
+
     parser_classes = [MultiPartParser]
 
     def get_serializer_class(self):
@@ -119,7 +125,10 @@ class ScanViewSet(viewsets.ModelViewSet):
         back_uploaded = serializer.validated_data.get("back_file")
 
         scan = Scan.objects.create(
-            file=uploaded, back_file=back_uploaded or None, document_type=document_type
+            owner=request.user,
+            file=uploaded,
+            back_file=back_uploaded or None,
+            document_type=document_type,
         )
 
         started_at = time.monotonic()
@@ -179,3 +188,23 @@ class ScanViewSet(viewsets.ModelViewSet):
 
         output = ScanDetailSerializer(scan, context={"request": request})
         return Response(output.data, status=status.HTTP_201_CREATED)
+
+    def _download(self, file_field):
+        if not file_field:
+            raise Http404
+        filename = Path(file_field.name).name
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        return FileResponse(
+            file_field.open("rb"),
+            as_attachment=True,
+            filename=filename,
+            content_type=content_type,
+        )
+
+    @action(detail=True, methods=["get"], url_path="front-file", url_name="front-file")
+    def front_file(self, request, *args, **kwargs):
+        return self._download(self.get_object().file)
+
+    @action(detail=True, methods=["get"], url_path="back-file", url_name="back-file")
+    def back_file(self, request, *args, **kwargs):
+        return self._download(self.get_object().back_file)

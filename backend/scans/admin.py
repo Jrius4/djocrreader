@@ -23,13 +23,14 @@ class ScanReadingInline(admin.TabularInline):
 class ScanAdmin(admin.ModelAdmin):
     list_display = [
         "id",
+        "owner",
         "document_type",
         "status",
         "overall_confidence",
         "has_back",
         "created_at",
     ]
-    list_filter = ["document_type", "status", "created_at"]
+    list_filter = ["document_type", "status", "created_at", "owner"]
     readonly_fields = ["overall_confidence", "processing_time_ms", "created_at"]
     inlines = [ScanFieldInline, ScanReadingInline]
 

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -23,6 +24,13 @@ class Scan(models.Model):
         LOW_CONFIDENCE = "low_confidence", "Low Confidence"
         FAILED = "failed", "Failed"
 
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name="scans",
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+    )
     # `file` is the front — the required, authoritative face of the
     # document. The back is optional: many documents carry everything
     # needed on the front alone.

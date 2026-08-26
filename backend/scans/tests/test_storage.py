@@ -1,4 +1,7 @@
 """Tests for the relational storage of readings and extracted fields."""
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import TestCase
@@ -103,6 +106,10 @@ class SerializerDerivationTests(TestCase):
 class UploadPersistenceTests(TestCase):
     """End-to-end: an upload writes rows, not a JSON blob. Needs tesseract."""
 
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="scanner")
+        self.client.force_login(self.user)
+
     def _image(self, lines, name):
         return SimpleUploadedFile(
             name, render_text_image_bytes(lines), content_type="image/png"
@@ -120,6 +127,7 @@ class UploadPersistenceTests(TestCase):
 
         scan = Scan.objects.get(pk=response.json()["id"])
 
+        self.assertEqual(scan.owner, self.user)
         # One row per field the parser knows about, found or not.
         self.assertEqual(scan.fields.count(), 6)
         # One reading per side.
@@ -148,12 +156,16 @@ class UploadPersistenceTests(TestCase):
 
         self.assertEqual(matches.count(), 2)
 
-    def test_a_failed_scan_persists_with_no_fields(self):
-        response = self.client.post(URL, {
-            "file": SimpleUploadedFile("broken.pdf", b"not a pdf", "application/pdf"),
-            "document_type": "national_id",
-        })
-        self.assertEqual(response.status_code, 400)
+    @patch("scans.views._read_document", side_effect=RuntimeError("OCR failed"))
+    def test_a_failed_scan_persists_with_no_fields(self, _read_document):
+        response = self.client.post(
+            URL,
+            {
+                "file": self._image(["ID No: CM12345678AB9C"], "front.png"),
+                "document_type": "national_id",
+            },
+        )
+        self.assertEqual(response.status_code, 500)
 
         scan = Scan.objects.get(pk=response.json()["scan_id"])
 

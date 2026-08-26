@@ -8,7 +8,8 @@ was found, and which side it came from.
 - `backend/` — Django + Django REST Framework + pytesseract + OpenCV
 - `frontend/` — Next.js (App Router) + TypeScript + Tailwind v4
 
-Prototype scope: no auth, synchronous processing, local dev only.
+Prototype scope: token/session authentication, synchronous processing, local
+dev only.
 
 ## How it reads a document
 
@@ -86,13 +87,20 @@ Then configure and run it:
 
 ```bash
 cp .env.example .env   # set DJANGO_SECRET_KEY to a real random value
+python -c "import secrets; print(secrets.token_urlsafe(50))"
 python manage.py migrate
+python manage.py createsuperuser
+python manage.py drf_create_token <username>
 python manage.py runserver 8034
 ```
 
 Requires the **tesseract binary** on your PATH (`brew install tesseract`, or
 `apt-get install tesseract-ocr`). `pytesseract` is only a wrapper; without
 the binary every scan fails with `TesseractNotFoundError`.
+
+Copy the generated random value into `DJANGO_SECRET_KEY`. API clients must
+send the generated token as `Authorization: Token <token>`. Browser sessions
+authenticated through the Django admin also work.
 
 **Frontend**
 
@@ -117,20 +125,25 @@ Uploaded documents persist in a named volume across rebuilds.
 
 ## API
 
-All endpoints are public — there is no authentication.
+All endpoints require authentication. Non-staff users can only list, retrieve,
+and download scans they created; staff users can access every scan.
 
 | Method | Path | Notes |
 |---|---|---|
 | `POST` | `/api/scans/` | `multipart/form-data` only. Fields: `file` (front, required), `back_file` (optional), `document_type` (`national_id` \| `drivers_license`). Returns `201` with the finished scan. |
 | `GET` | `/api/scans/` | Paginated, 20 per page, newest first. |
 | `GET` | `/api/scans/{id}/` | One scan. |
+| `GET` | `/api/scans/{id}/front-file/` | Authenticated download of the front file. |
+| `GET` | `/api/scans/{id}/back-file/` | Authenticated download of the back file. |
 
 OCR runs **inline** in the POST — there is no job queue and nothing to poll.
 A scan typically takes 1–2s once warm; the first request after boot is slower
 while OpenCV and tesseract load.
 
 Accepted uploads: `jpg`, `jpeg`, `png`, `webp`, `bmp`, `tif`, `tiff`, `pdf`,
-up to 10 MB per side. Anything else is rejected with a `400`. Both sides are
+up to 10 MB per side. File contents must match their extension. Images are
+limited to 25 megapixels, and PDFs to four pages with the same rendered-pixel
+limit per page. Anything else is rejected with a `400`. Both sides are
 validated by the same rules, and errors name the offending field (`file` or
 `back_file`).
 
