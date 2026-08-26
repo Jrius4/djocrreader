@@ -24,11 +24,14 @@ def _deskew(gray):
     if coordinates is None:
         return gray
 
+    # OpenCV >= 4.5 returns the angle in (0, 90]; older builds used [-90, 0).
+    # Normalize either convention into a small correction in (-45, 45], so an
+    # already-straight page reports ~0 instead of a full 90-degree rotation.
     angle = cv2.minAreaRect(coordinates)[-1]
-    if angle < -45:
-        angle = -(90 + angle)
-    else:
-        angle = -angle
+    if angle > 45:
+        angle -= 90
+    elif angle < -45:
+        angle += 90
 
     if abs(angle) < 0.1:
         return gray

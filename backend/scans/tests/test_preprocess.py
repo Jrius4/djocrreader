@@ -2,7 +2,7 @@ import numpy as np
 from django.test import SimpleTestCase
 from PIL import Image, ImageDraw
 
-from scans.ocr.preprocess import preprocess_for_ocr
+from scans.ocr.preprocess import _deskew, preprocess_for_ocr
 
 
 def _build_test_image():
@@ -30,3 +30,43 @@ class PreprocessForOcrTests(SimpleTestCase):
         result = preprocess_for_ocr(image)
 
         self.assertEqual(result.ndim, 2)
+
+
+class DeskewTests(SimpleTestCase):
+    """Guards the minAreaRect angle convention.
+
+    OpenCV >= 4.5 reports the angle in (0, 90] where older builds used
+    [-90, 0). Reading a 90.0 as if it were the old convention rotates an
+    already-straight page by a full quarter turn, which is what silently
+    wrecked OCR accuracy before this was normalized.
+    """
+
+    def _gray(self, image):
+        return np.array(image.convert("L"))
+
+    def test_straight_image_is_not_rotated(self):
+        gray = self._gray(_build_test_image())
+
+        result = _deskew(gray)
+
+        # Unchanged, not turned on its side.
+        self.assertEqual(result.shape, gray.shape)
+        np.testing.assert_array_equal(result, gray)
+
+    def test_skewed_image_is_straightened_in_both_directions(self):
+        for degrees in (-6, 6):
+            with self.subTest(degrees=degrees):
+                skewed = _build_test_image().rotate(
+                    degrees, expand=False, fillcolor=(255, 255, 255)
+                )
+                gray = self._gray(skewed)
+
+                result = _deskew(gray)
+
+                # A corrected page has its dark ink concentrated into a few
+                # tight horizontal bands; a skewed one smears across many rows.
+                def row_spread(array):
+                    ink_per_row = (array < 128).sum(axis=1)
+                    return (ink_per_row > 0).sum()
+
+                self.assertLess(row_spread(result), row_spread(gray))

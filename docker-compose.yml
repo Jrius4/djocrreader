@@ -2,29 +2,34 @@ services:
   backend:
     build: ./backend
     ports:
-      - "8000:8000"
+      - "8034:8034"
     volumes:
       - ./backend:/app
-      - paddleocr_models:/root/.paddleocr
       - backend_media:/app/media
     env_file:
       - ./backend/.env
     environment:
-      - CORS_ALLOWED_ORIGINS=http://localhost:3000
+      # `backend` is how the frontend container reaches this service, so Django
+      # must accept it as a Host header. These override anything in .env.
+      - ALLOWED_HOSTS=localhost,127.0.0.1,backend
+      - CORS_ALLOWED_ORIGINS=http://localhost:3034
 
   frontend:
     build: ./frontend
     ports:
-      - "3000:3000"
+      - "3034:3034"
     volumes:
       - ./frontend:/app
       - /app/node_modules
       - /app/.next
     environment:
-      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+      # The browser resolves localhost against the host machine...
+      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8034
+      # ...but server components run inside this container, where localhost is
+      # the frontend itself. They must use the compose service name instead.
+      - INTERNAL_API_BASE_URL=http://backend:8034
     depends_on:
       - backend
 
 volumes:
-  paddleocr_models:
   backend_media:

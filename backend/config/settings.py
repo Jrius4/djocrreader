@@ -68,7 +68,7 @@ MIDDLEWARE = [
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.environ.get(
-        "CORS_ALLOWED_ORIGINS", "http://localhost:3000"
+        "CORS_ALLOWED_ORIGINS", "http://localhost:3034"
     ).split(",")
     if origin.strip()
 ]
@@ -144,7 +144,7 @@ STATIC_URL = 'static/'
 # Uploaded scan images (dev only — served directly by runserver via urls.py
 # static() helper below when DEBUG=True; would need real storage/CDN in prod).
 
-MEDIA_URL = 'media/'
+MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 

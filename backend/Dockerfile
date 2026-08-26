@@ -1,12 +1,12 @@
 FROM python:3.11-slim
 
-# PaddleOCR's OpenCV dependency needs these system libs on slim/minimal images.
+# pytesseract is only a wrapper — the tesseract binary must be present, or
+# every scan fails at runtime with TesseractNotFoundError.
+# opencv-python-headless still needs libgomp1 and libglib2.0-0.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    tesseract-ocr \
     libgomp1 \
     libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender1 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -16,6 +16,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-EXPOSE 8000
+EXPOSE 8034
 
-CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8034"]
