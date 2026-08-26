@@ -1,0 +1,28 @@
+[project]
+name = "glm-ocr-modal"
+version = "0.1.0"
+description = "Z.ai GLM-OCR served as an OpenAI-compatible API on Modal (serverless GPU)."
+requires-python = ">=3.11"
+dependencies = [
+    "modal>=1.2.0",
+    # The Django backend is the real client; these are here so this directory
+    # can be smoke-tested on its own without the app running.
+    "httpx>=0.27",
+]
+
+[dependency-groups]
+dev = []
+
+[tool.uv]
+# Flat script layout (glm_ocr_snapshot.py, cors_wrapper.py) — nothing to
+# install, so treat this as a virtual project: deps only, no wheel build.
+# Dropping this line makes `uv sync` fail with "Unable to determine which
+# files to ship inside the wheel".
+package = false
+
+# cbor2 6.x (pulled in by modal) ships macOS wheels for arm64 only, so Intel
+# macs try to compile it and fail without a Rust toolchain. 5.7.x has Intel
+# wheels through cp314. Scoped by marker so Linux/arm64 still get 6.x.
+constraint-dependencies = [
+    "cbor2<6 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]

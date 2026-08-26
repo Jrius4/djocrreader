@@ -1,0 +1,9 @@
+# PaddleOCR, kept separate from requirements.txt on purpose.
+#
+# paddlepaddle has no macOS x86_64 wheel — the project dropped that platform,
+# supporting only Apple Silicon on macOS. This machine is an Intel Mac, so
+# these can only be installed inside the linux/amd64 container. Keeping them
+# out of requirements.txt means `pip install -r requirements.txt` still works
+# on the host.
+paddlepaddle==3.3.0
+paddleocr==3.3.0

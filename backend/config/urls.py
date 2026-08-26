@@ -19,9 +19,15 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 
+from .catalog import engine_catalog
+
 urlpatterns = [
     path('admin/', admin.site.urls),
+    # One catalog across both pipelines, so the upload form has a single
+    # source of truth for what this deployment can actually do.
+    path('api/engines/', engine_catalog, name='engine-catalog'),
     path('api/', include('scans.urls')),
+    path('api/vision/', include('vision.urls')),
 ]
 
 if settings.DEBUG:

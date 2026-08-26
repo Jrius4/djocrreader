@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'corsheaders',
     'scans',
+    'vision',
 ]
 
 MIDDLEWARE = [
@@ -162,3 +163,48 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
 }
+
+
+# OCR / document reading
+# ---------------------------------------------------------------------------
+# Which reader answers when a request does not name one. Any engine from
+# scans.ocr.engines or vision.readers; GET /api/engines/ lists what is
+# actually available on this host.
+OCR_DEFAULT_ENGINE = os.environ.get("OCR_DEFAULT_ENGINE", "tesseract")
+
+# GLM-OCR: a vision-language model served on Modal. See docs/glm-ocr.md.
+#
+# Blank URL or key means the reader is simply unavailable — an ordinary runtime
+# state that the catalog reports and the UI disables, exactly like PaddleOCR
+# missing its wheel. It is never an exception at import time.
+GLM_OCR_URL = os.environ.get("GLM_OCR_URL", "")
+GLM_OCR_API_KEY = os.environ.get("GLM_OCR_API_KEY", "")
+
+# The served model name. NOT "unlimited-ocr" — that is a different app (Baidu
+# 3B) from the same upstream package, and pointing at it returns 404.
+GLM_OCR_MODEL = os.environ.get("GLM_OCR_MODEL", "glm-ocr")
+
+# The prompt the model was TRAINED on. Any other wording returns an empty
+# markdown fence, which reads like a dead endpoint. This is here so the
+# contract is greppable, not so it can be improved.
+GLM_OCR_PROMPT = os.environ.get("GLM_OCR_PROMPT", "Text Recognition:")
+
+# Must stay below the deployment's --max-model-len (32768): the image prompt
+# needs the remaining room or vLLM answers 400. Enforced in vision/readers/glm.py.
+GLM_OCR_MAX_TOKENS = int(os.environ.get("GLM_OCR_MAX_TOKENS", "8192"))
+
+# Per-request ceiling. OCR of a dense page legitimately takes minutes.
+GLM_OCR_TIMEOUT = int(os.environ.get("GLM_OCR_TIMEOUT", "300"))
+
+# Cold-start ladder, in seconds. The endpoint scales to zero and resets the
+# connection while waking, so this budget (~48s) covers a snapshot restore.
+GLM_OCR_RETRY_DELAYS = [
+    int(delay.strip())
+    for delay in os.environ.get("GLM_OCR_RETRY_DELAYS", "0,8,15,25").split(",")
+    if delay.strip()
+]
+
+# Cost guards. Every page is a separate paid GPU request, and token count
+# scales with pixels, so both of these bound what one upload can spend.
+GLM_OCR_MAX_PAGES = int(os.environ.get("GLM_OCR_MAX_PAGES", "10"))
+GLM_OCR_MAX_EDGE_PX = int(os.environ.get("GLM_OCR_MAX_EDGE_PX", "2000"))

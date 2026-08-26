@@ -19,7 +19,7 @@ from scans.evaluation import (
     summarize,
 )
 from scans.models import ExtractionRun, GroundTruth
-from scans.ocr.engines import ENGINE_NAMES
+from scans.ocr.engines import ENGINE_NAMES, PRIMARY_ENGINE
 
 COLUMNS = [
     ("exact", EXACT),
@@ -75,6 +75,25 @@ class Command(BaseCommand):
                 )
             )
             return
+
+        if options["compare"]:
+            # Comparing engines over different document sets is not a
+            # comparison. Restrict to the intersection so every engine is
+            # scored on identical input.
+            per_engine_scans = {}
+            for run in runs:
+                per_engine_scans.setdefault(run.engine, set()).add(run.scan_id)
+            shared = set.intersection(*per_engine_scans.values()) if per_engine_scans else set()
+            dropped = {len(v - shared) for v in per_engine_scans.values()}
+            runs = [r for r in runs if r.scan_id in shared]
+            if any(dropped):
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Comparing the {len(shared)} document(s) every engine has "
+                        f"read; {max(dropped)} scanned by only some engines were "
+                        "excluded. Run `reextract` for the missing engine to widen it."
+                    )
+                )
 
         by_engine = {}
         failures = []
@@ -144,12 +163,15 @@ class Command(BaseCommand):
         reports = {e: summarize(by_engine[e]["rows"]) for e in engines}
         keys = sorted({k for r in reports.values() for k in r} - {"__all__"})
 
+        base = PRIMARY_ENGINE if PRIMARY_ENGINE in engines else engines[0]
+        others = [e for e in engines if e != base]
+        delta_label = f"{others[0]} - {base}" if others else "delta"
+        delta_width = max(len(delta_label) + 2, 16)
+
         header = f"{'field':18}" + "".join(f"{e:>14}" for e in engines)
         self.stdout.write("\nPer-field accuracy by engine\n")
-        self.stdout.write(header + f"{'delta':>10}")
-        self.stdout.write("-" * (len(header) + 10))
-
-        base = engines[0]
+        self.stdout.write(header + f"{delta_label:>{delta_width}}")
+        self.stdout.write("-" * (len(header) + delta_width))
         for key in keys:
             cells, values = "", {}
             for engine in engines:
@@ -157,14 +179,13 @@ class Command(BaseCommand):
                 values[engine] = stats["accuracy"] if stats else None
                 cells += f"{(f'{values[engine]:.0%}' if stats else '—'):>14}"
             delta = ""
-            if len(engines) > 1 and values[base] is not None:
-                other = values[engines[-1]]
+            if others and values[base] is not None:
+                other = values[others[0]]
                 if other is not None:
-                    diff = (other - values[base]) * 100
-                    delta = f"{diff:+.0f}pp"
-            self.stdout.write(f"{key:18}{cells}{delta:>10}")
+                    delta = f"{(other - values[base]) * 100:+.0f}pp"
+            self.stdout.write(f"{key:18}{cells}{delta:>{delta_width}}")
 
-        self.stdout.write("-" * (len(header) + 10))
+        self.stdout.write("-" * (len(header) + delta_width))
         cells = ""
         for engine in engines:
             cells += f"{reports[engine]['__all__']['accuracy']:>13.0%} "

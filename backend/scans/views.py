@@ -32,8 +32,13 @@ class ScanViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         # The detail shape reads both related sets; the list shape reads neither.
         if self.action == "list":
-            return Scan.objects.all()
-        return Scan.objects.prefetch_related("fields", "readings")
+            # The list shape derives overall_confidence from the primary run.
+            return Scan.objects.prefetch_related("runs")
+        # primary_run() walks runs, and the serializer reads that run's
+        # fields and readings.
+        return Scan.objects.prefetch_related(
+            "runs", "runs__fields", "runs__readings"
+        )
     parser_classes = [MultiPartParser]
 
     def get_serializer_class(self):

@@ -10,7 +10,12 @@ module decides which reading wins.
 # pattern hit is an unanchored regex that swept the whole image and is far
 # likelier to be wrong. Quality beats confidence: a 70%-confident labelled
 # value is worth more than a 95%-confident guess.
-QUALITY_RANK = {"keyword": 2, "pattern": 1, None: 0}
+#
+# The top two tiers come from the vision pipeline. "label" is a label/value
+# pair the model emitted as structure rather than one we inferred from
+# geometry; "mrz" is a value whose ICAO check digit passed, which is the only
+# claim in this project backed by arithmetic instead of proximity.
+QUALITY_RANK = {"mrz": 4, "label": 3, "keyword": 2, "pattern": 1, None: 0}
 
 
 def _score(field):
@@ -58,7 +63,7 @@ def combine_raw_text(sections):
 # hit is an unanchored regex that swept the whole image, so it is discounted
 # heavily: on real cards that fallback returns things like "REPUBLIC" as an
 # ID number at 96% OCR confidence.
-QUALITY_WEIGHT = {"keyword": 1.0, "pattern": 0.35, None: 0.0}
+QUALITY_WEIGHT = {"mrz": 1.0, "label": 1.0, "keyword": 1.0, "pattern": 0.35, None: 0.0}
 
 
 def overall_confidence(fields):

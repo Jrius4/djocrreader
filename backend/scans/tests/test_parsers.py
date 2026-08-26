@@ -1,5 +1,7 @@
 from django.test import SimpleTestCase
 
+from scans.ocr.parsers.base import value_after_keyword_prefix
+
 from scans.ocr.parsers import drivers_license, national_id
 
 from .fixtures.sample_lines import (
@@ -46,3 +48,35 @@ class FuzzyKeywordMatchingTests(SimpleTestCase):
 
         # "Date cf Birth" (OCR misread of "Date of Birth") should still match.
         self.assertEqual(fields["date_of_birth"]["value"], "07/07/1999")
+
+
+class KeywordPrefixTests(SimpleTestCase):
+    """value_after_keyword_prefix must not match inside a longer word."""
+
+    EXPIRY = ["expiry", "expiration", "valid until", "exp date", "exp", "expires on"]
+
+    def test_a_short_keyword_inside_a_longer_word_is_ignored(self):
+        """"exp" sits inside "EXPIRY"; returning "IRY" as a date is nonsense.
+
+        Seen for real on a Kenyan licence read by PaddleOCR, whose labels are
+        legible enough for this to fire where Tesseract's garbled text hid it.
+        """
+        self.assertIsNone(value_after_keyword_prefix("DATE OF EXPIRY", self.EXPIRY))
+
+    def test_a_genuine_value_after_the_label_is_still_returned(self):
+        self.assertEqual(
+            value_after_keyword_prefix("Expiry: 30/09/2028", self.EXPIRY), "30/09/2028"
+        )
+
+    def test_a_dropped_separator_is_still_handled(self):
+        """The reason this function exists — OCR eating the ':' glyph."""
+        self.assertEqual(
+            value_after_keyword_prefix("ID NoCM12345678AB9C", ["id no", "id number"]),
+            "CM12345678AB9C",
+        )
+
+    def test_the_longest_matching_keyword_wins(self):
+        self.assertEqual(
+            value_after_keyword_prefix("exp date 01/01/2030", self.EXPIRY),
+            "01/01/2030",
+        )

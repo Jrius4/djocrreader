@@ -48,11 +48,12 @@ Three tables, with the rows as the single source of truth:
 
 | Table | One row per | Holds |
 |---|---|---|
-| `Scan` | uploaded document | files, document type, status, overall confidence, timings |
-| `ScanReading` | image actually read (side + page) | the raw OCR text of that image |
-| `ScanField` | field of interest per scan | value, confidence, `matched_by`, `side` |
+| `Scan` | uploaded document | files, document type, status |
+| `ExtractionRun` | (scan, engine) | engine, status, confidence, timing |
+| `ScanReading` | image read in a run (side + page) | the raw OCR text of that image |
+| `ScanField` | field of interest per run | value, confidence, `matched_by`, `side` |
 
-`ScanField` is unique on `(scan, key)` and indexed on `(key, value)` and
+`ScanField` is unique on `(run, key)` and indexed on `(key, value)` and
 `(key, matched_by)`, so the readings are queryable directly:
 
 ```python
@@ -80,6 +81,115 @@ searchable across every scan.
 The API still returns `extracted_fields` as a keyed object and `raw_ocr_text`
 as one string — both are derived from these rows at serialization time, so the
 contract is unchanged.
+
+## OCR engines
+
+The engine is pluggable. Every engine takes a normalized RGB PIL image and
+returns the same line list the parsers consume:
+
+```python
+[{"text": str, "confidence": float, "bbox": [[x, y] * 4]}, ...]
+```
+
+| Engine | Where it runs | Notes |
+|---|---|---|
+| `tesseract` | everywhere | The default. Needs the `tesseract` binary on PATH. |
+| `paddle` | container only | PP-OCRv5/v6 detection + recognition. |
+
+A third reader, `glm`, does **not** implement this contract and lives in a
+separate app — see [Vision-language reading](#vision-language-reading) below.
+
+**Each engine does its own preprocessing**, and that is deliberate. Tesseract
+wants the deskewed, binarized bitmap from `preprocess_for_ocr`; PaddleOCR's
+detector is trained on natural colour images and binarizing hurts it. Sharing
+one preprocessing step would quietly bias any comparison between them.
+
+### Why PaddleOCR is container-only
+
+`paddlepaddle` has no macOS x86_64 wheel — the project supports only Apple
+Silicon on macOS, and this is an Intel Mac. It therefore lives in
+`requirements-paddle.txt`, installed only in the image, and the registry
+raises `EngineUnavailable` rather than failing to import. Tests guard on
+`engine_available("paddle")`, so the host suite stays green while the
+container exercises both engines.
+
+```bash
+docker compose exec backend python manage.py reextract --engine paddle
+```
+
+### Comparing engines
+
+`reextract` re-reads documents **already on disk**, so every engine sees
+byte-identical input. Re-uploading would compare the engines *and* whatever
+differed between uploads.
+
+```bash
+docker compose exec backend python manage.py evaluate --compare
+```
+
+Results are stored per `ExtractionRun` — one row per (scan, engine) holding
+that engine's fields, readings, confidence and timing. `Scan` keeps only what
+belongs to the document itself; `overall_confidence` and `processing_time_ms`
+are derived from `primary_run()` so the API shape is unchanged.
+
+## Vision-language reading
+
+The engines above read a document as *positioned words* and infer fields from
+geometry: find a label, take the value beside or below it. That fails on the
+documents this project actually gets — when a label is printed over a security
+pattern, Tesseract cannot read it, and the parser falls back to a
+document-wide `[A-Z0-9]{6,16}` that happily returns `REPUBLIC` as an ID number.
+
+The `vision` app takes the other approach: a vision-language model
+([GLM-OCR](docs/glm-ocr.md), 0.9B, served on Modal) returns the page as
+markdown carrying structure the geometry model has nowhere to put — explicit
+`Label: value` pairs, and an intact machine-readable zone.
+
+It is a **separate Django app**, not a third engine, because the reader
+contract is genuinely different:
+
+```python
+scans.ocr.engines.run(image)   -> [{"text", "confidence", "bbox"}, ...]
+vision.readers.read_page(image) -> PageRead(markdown, tokens, confidence, latency)
+```
+
+Flattening markdown into a line list at the transport layer would discard the
+pairing and the MRZ — the two things the module exists to capture. Image
+handling, the keyword parsers, the merge rules and the provenance vocabulary
+are all reused from `scans` rather than reimplemented.
+
+### The quality ranking
+
+Both pipelines share one `matched_by` vocabulary (`QUALITY_RANK` in
+`scans/ocr/merge.py`), and the vision reader can reach two tiers the classical
+one cannot:
+
+| Tier | Meaning |
+|---|---|
+| `mrz` | Read from the machine-readable zone with its ICAO check digit validated. The only claim in this project backed by arithmetic rather than proximity. |
+| `label` | The model returned an explicit label/value pair, rather than us inferring one from position. |
+| `keyword` | Found next to a recognised label by the classical parsers. |
+| `pattern` | An unanchored regex swept the whole document. The weakest claim. |
+
+A value whose check digit fails is **never** emitted. `mrz` is the top tier;
+letting a failed check reach it would launder a bad read into the most trusted
+thing on the screen.
+
+### Setting it up
+
+Nothing is required: with `GLM_OCR_URL` unset the reader reports itself
+unavailable, `GET /api/engines/` says why, and the UI disables the option —
+exactly as PaddleOCR does when its wheel is missing.
+
+To enable it, deploy the endpoint to your own Modal account
+([`infra/glm-ocr/README.md`](infra/glm-ocr/README.md)) and set `GLM_OCR_URL`
+and `GLM_OCR_API_KEY` in `backend/.env`. Note that this provisions a GPU and
+costs real money — every page is a separate paid request, which is why
+`GLM_OCR_MAX_PAGES` and `GLM_OCR_MAX_EDGE_PX` exist.
+
+`docs/glm-ocr.md` covers the model's prompt contract, cold-start behaviour,
+auth model, cost envelope, and failure modes. `backend/vision/AGENTS.md` covers
+the module's internals.
 
 ## Measuring accuracy
 
@@ -200,9 +310,14 @@ All endpoints are public — there is no authentication.
 
 | Method | Path | Notes |
 |---|---|---|
+| `GET` | `/api/engines/` | Every way this deployment can read a document, available or not. Each entry names the `route` to post to, so the upload form has one source of truth. |
 | `POST` | `/api/scans/` | `multipart/form-data` only. Fields: `file` (front, required), `back_file` (optional), `document_type` (`national_id` \| `drivers_license`). Returns `201` with the finished scan. |
 | `GET` | `/api/scans/` | Paginated, 20 per page, newest first. |
 | `GET` | `/api/scans/{id}/` | One scan. |
+| `POST` | `/api/vision/reads/` | Same fields, plus optional `reader`. Returns `201` with a **superset** of the scan shape: also `mrz`, `raw_markdown`, and token counts. |
+| `GET` | `/api/vision/reads/` | Paginated, newest first. |
+| `GET` | `/api/vision/reads/{id}/` | One read. |
+| `POST` | `/api/vision/readers/{name}/wake/` | Boots a sleeping GPU reader. Fired when the engine is selected, so the cold start overlaps with choosing files. Never fails the caller. |
 
 OCR runs **inline** in the POST — there is no job queue and nothing to poll.
 A scan typically takes 1–2s once warm; the first request after boot is slower
@@ -219,20 +334,32 @@ Each entry in `extracted_fields` looks like:
 { "value": "12 KAMPALA ROAD", "confidence": 0.95, "matched_by": "keyword", "side": "back" }
 ```
 
-Errors come back as `{"error", "message", "scan_id"}` — `400` for a document
-we could not read (corrupt or encrypted PDF, unreadable image), `500` for an
-unexpected failure. The scan row is saved either way, so `scan_id` always
-points at a record.
+Vision reads add `disagrees_with_mrz` — the printed value contradicts a
+check-digit-verified one, which is a misread or a document whose two faces do
+not match.
+
+Errors come back as `{"error", "message", "scan_id"}` (or `read_id` on the
+vision endpoints) — `400` for a document we could not read (corrupt or
+encrypted PDF, unreadable image), `500` for an unexpected failure. Vision reads
+add `503` for a reader that is unconfigured or asleep and `504` for a timeout.
+The row is saved either way, so the id always points at a record.
 
 ## Running tests
 
 ```bash
-cd backend && source venv/bin/activate && python manage.py test scans
+cd backend && source venv/bin/activate && python manage.py test scans vision
 ```
 
 Covers the parser layer against fixture OCR output, the preprocessing and PDF
 modules, and the API's validation and error paths. The engine test needs the
 tesseract binary; everything else is deterministic without it.
+
+The `vision` suite never touches a GPU, a network, or a key: `glm.read_page`
+is stubbed with recorded markdown, which exercises the whole extraction stack,
+and the transport is tested separately against `httpx.MockTransport` with the
+retry sleeps patched out. MRZ decoding is checked against ICAO 9303's own
+reference specimens — a decoder tested against an MRZ this project generated
+would only prove it agrees with itself.
 
 The frontend has no test framework — it is gated on type-checking and build:
 

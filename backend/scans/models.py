@@ -9,8 +9,19 @@ class Side(models.TextChoices):
 
 
 class MatchQuality(models.TextChoices):
-    KEYWORD = "keyword", "Keyword"
+    """How a value was found, weakest to strongest.
+
+    Shared with the vision app deliberately: one vocabulary means the frontend
+    renders provenance the same way whichever pipeline read the document. The
+    ranking these names imply lives in ocr/merge.py.
+    """
+
     PATTERN = "pattern", "Pattern"
+    KEYWORD = "keyword", "Keyword"
+    LABEL = "label", "Label"
+    # The only tier backed by evidence rather than proximity: an ICAO check
+    # digit passed. See vision/extract/mrz.py.
+    MRZ = "mrz", "MRZ (check digit verified)"
 
 
 class Scan(models.Model):

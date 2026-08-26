@@ -8,7 +8,7 @@ from django.test import TestCase
 
 from .support import IsolatedMediaMixin
 
-from scans.models import Scan
+from scans.models import ExtractionRun, Scan, ScanField
 from scans.serializers import MAX_UPLOAD_SIZE_BYTES
 
 URL = "/api/scans/"
@@ -117,6 +117,42 @@ class ReadOnlyEndpointTests(TestCase):
         self.assertEqual(
             sorted(response.json().keys()), ["count", "next", "previous", "results"]
         )
+
+    def test_detail_returns_the_full_contract(self):
+        """Covers the viewset's prefetch path, which the list view skips."""
+        scan = Scan.objects.create(file="scans/x.jpg", document_type="national_id")
+        run = ExtractionRun.objects.create(
+            scan=scan, engine="tesseract", status="success", overall_confidence=0.9,
+            processing_time_ms=42,
+        )
+        ScanField.objects.create(
+            run=run, key="id_number", value="CM1", confidence=0.9,
+            matched_by="keyword", side="front",
+        )
+
+        response = self.client.get(f"{URL}{scan.pk}/")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(
+            sorted(body.keys()),
+            ["back_file", "created_at", "document_type", "error_message",
+             "extracted_fields", "file", "id", "overall_confidence",
+             "processing_time_ms", "raw_ocr_text", "status"],
+        )
+        # Derived from the primary run, not stored on the scan.
+        self.assertEqual(body["overall_confidence"], 0.9)
+        self.assertEqual(body["processing_time_ms"], 42)
+        self.assertEqual(body["extracted_fields"]["id_number"]["value"], "CM1")
+
+    def test_detail_of_a_scan_with_no_run_still_serializes(self):
+        scan = Scan.objects.create(file="scans/x.jpg", document_type="national_id")
+
+        response = self.client.get(f"{URL}{scan.pk}/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["extracted_fields"], {})
+        self.assertIsNone(response.json()["overall_confidence"])
 
     def test_update_is_not_allowed(self):
         scan = Scan.objects.create(file="scans/x.jpg", document_type="national_id")

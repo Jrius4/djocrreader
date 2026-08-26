@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+/* ============================================================
+   Tokens transcribed from the Otto Design System
+   (claude.ai design project — colors_and_type.css)
+   The system defines a light palette only, so this app commits
+   to light and paints every surface explicitly.
+   ============================================================ */
+@theme {
+  /* Brand */
+  --color-primary: #6875f5;
+  --color-primary-dark: #5850ec;
+  --color-primary-lightest: #eef2ff;
+  --color-primary-200: #c5d1ff;
+  --color-primary-300: #a2b2ff;
+  --color-primary-700: #3e33cf;
+
+  /* Foreground */
+  --color-fg-1: #18181b;
+  --color-fg-2: #4b5563;
+  --color-fg-3: #6b7280;
+  --color-fg-4: #9ca3af;
+
+  /* Surfaces */
+  --color-paper: #ffffff;
+  --color-bg-muted: #f9fafb;
+  --color-bg-sunken: #f3f4f6;
+  --color-bg-dark: #18181b;
+
+  /* Borders */
+  --color-line: #e5e7eb;
+  --color-line-strong: #d1d5db;
+  --color-line-muted: #f3f4f6;
+
+  /* Semantic */
+  --color-success: #0e9f6e;
+  --color-warning: #f59e0b;
+  --color-danger: #f05252;
+  --color-info: #3b82f6;
+
+  /* Badge tint / ink pairs */
+  --color-badge-green: #ddedea;
+  --color-badge-green-ink: #0e9f6e;
+  --color-badge-yellow: #fbf3db;
+  --color-badge-yellow-ink: #92400e;
+  --color-badge-red: #fbe4e4;
+  --color-badge-red-ink: #c53030;
+  --color-badge-blue: #f5f7ff;
+  --color-badge-blue-ink: #5850ec;
+  --color-badge-gray: #f3f4f6;
+  --color-badge-gray-ink: #4b5563;
+
+  /* Type */
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-display: var(--font-ubuntu), system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Radii — 8px is the system default for cards and inputs */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  /* Shadow — single, calm */
+  --shadow-card: 1px 1px 5px rgba(0, 0, 0, 0.05);
+  --shadow-raised: 0px 3px 8px rgba(0, 0, 0, 0.08);
+
+  /* Motion */
+  --ease-otto: cubic-bezier(0.2, 0.6, 0.2, 1);
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background: var(--color-bg-muted);
+  color: var(--color-fg-1);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+p { text-wrap: pretty; }
+
+/* The system's uppercase micro-label, used for every section heading. */
+@utility eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-fg-2);
+}
+
+/* Consistent focus ring — matches the design system's input focus. */
+@utility focus-ring {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgba(104, 117, 245, 0.15);
+}
+
+*:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+::selection {
+  background: var(--color-primary-200);
+  color: var(--color-fg-1);
+}
