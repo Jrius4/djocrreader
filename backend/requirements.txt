@@ -8,3 +8,4 @@ pymupdf>=1.24
 opencv-python-headless==4.11.0.86
 pytesseract>=0.3.13
 numpy>=1.26
+modal>=1.2

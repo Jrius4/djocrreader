@@ -6,6 +6,8 @@ suite stays runnable without a tesseract binary installed.
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
+from .support import IsolatedMediaMixin
+
 from scans.models import Scan
 from scans.serializers import MAX_UPLOAD_SIZE_BYTES
 
@@ -16,7 +18,7 @@ def _upload(name, content=b"x", content_type="image/jpeg"):
     return SimpleUploadedFile(name, content, content_type=content_type)
 
 
-class UploadValidationTests(TestCase):
+class UploadValidationTests(IsolatedMediaMixin, TestCase):
     def test_rejects_missing_file(self):
         response = self.client.post(URL, {"document_type": "national_id"})
         self.assertEqual(response.status_code, 400)
@@ -71,7 +73,7 @@ class UploadValidationTests(TestCase):
         self.assertEqual(response.status_code, 415)
 
 
-class BackSideUploadTests(TestCase):
+class BackSideUploadTests(IsolatedMediaMixin, TestCase):
     def test_back_file_is_optional(self):
         """Front-only uploads must keep working — the back is additive."""
         response = self.client.post(

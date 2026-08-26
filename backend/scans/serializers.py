@@ -60,8 +60,21 @@ class ScanDetailSerializer(serializers.ModelSerializer):
 
     extracted_fields = serializers.SerializerMethodField()
     raw_ocr_text = serializers.SerializerMethodField()
+    overall_confidence = serializers.SerializerMethodField()
+    processing_time_ms = serializers.SerializerMethodField()
+
+    def get_overall_confidence(self, scan):
+        run = scan.primary_run()
+        return run.overall_confidence if run else None
+
+    def get_processing_time_ms(self, scan):
+        run = scan.primary_run()
+        return run.processing_time_ms if run else None
 
     def get_extracted_fields(self, scan):
+        run = scan.primary_run()
+        if run is None:
+            return {}
         return {
             field.key: {
                 "value": field.value,
@@ -69,11 +82,12 @@ class ScanDetailSerializer(serializers.ModelSerializer):
                 "matched_by": field.matched_by,
                 "side": field.side,
             }
-            for field in scan.fields.all()
+            for field in run.fields.all()
         }
 
     def get_raw_ocr_text(self, scan):
-        readings = list(scan.readings.all())
+        run = scan.primary_run()
+        readings = list(run.readings.all()) if run else []
         multipage = {}
         for reading in readings:
             multipage[reading.side] = multipage.get(reading.side, 0) + 1
@@ -103,6 +117,12 @@ class ScanDetailSerializer(serializers.ModelSerializer):
 
 
 class ScanListSerializer(serializers.ModelSerializer):
+    overall_confidence = serializers.SerializerMethodField()
+
+    def get_overall_confidence(self, scan):
+        run = scan.primary_run()
+        return run.overall_confidence if run else None
+
     class Meta:
         model = Scan
         fields = [

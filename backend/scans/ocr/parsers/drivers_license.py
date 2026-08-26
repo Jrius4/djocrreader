@@ -7,11 +7,12 @@ LICENSE_CLASS_PATTERN = re.compile(r"\bCLASS[:\s]*([A-Z0-9]{1,3})\b", re.IGNOREC
 
 FIELD_KEYWORDS = {
     "full_name": ["name", "surname", "full name"],
-    "license_number": ["license no", "licence no", "dl no", "license number"],
+    "license_number": ["license no", "licence no", "dl no","dln", "license number"],
     "date_of_birth": ["date of birth", "dob", "d.o.b", "born"],
-    "expiry_date": ["expiry", "expiration", "valid until", "exp date"],
+    "expiry_date": ["expiry", "expiration", "valid until", "exp date","exp","expires on"],
     "license_class": ["class", "category"],
-    "address": ["address", "residence"],
+    "sex": ["sex", "gender"],
+    "address": ["address", "residence", ],
 }
 
 

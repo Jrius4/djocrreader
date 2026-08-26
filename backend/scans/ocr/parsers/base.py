@@ -40,10 +40,28 @@ def _fuzzy_contains(haystack, needle, threshold=0.75):
 
 
 def find_line_by_keyword(lines, keywords, threshold=0.75):
-    """Return the first line whose text fuzzy-matches any of `keywords`."""
-    for line in lines:
+    """Return the best line matching any of `keywords`.
+
+    An exact substring match anywhere in the document beats a fuzzy match,
+    rather than simply taking the first line that clears the threshold.
+
+    Without that precedence a loose keyword hijacks a line another field owns
+    outright: "place of birth" scores 0.79 against "Date of Birth: 12/05/1990",
+    over the 0.75 threshold, so `address` would return the date of birth even
+    though an exact "Address:" line sits further down the card. Fuzzy matching
+    exists for OCR misreads ("Date cf Birth"), so it should only apply once no
+    label was read cleanly.
+    """
+    lowered = [(line, line["text"].lower()) for line in lines]
+
+    for line, text in lowered:
         for keyword in keywords:
-            if _fuzzy_contains(line["text"], keyword, threshold=threshold):
+            if keyword.lower() in text:
+                return line
+
+    for line, text in lowered:
+        for keyword in keywords:
+            if _fuzzy_contains(text, keyword, threshold=threshold):
                 return line
     return None
 

@@ -1,5 +1,7 @@
 from django.db import models
 
+from .ocr.engines import PRIMARY_ENGINE
+
 
 class Side(models.TextChoices):
     FRONT = "front", "Front"
@@ -36,9 +38,10 @@ class Scan(models.Model):
     status = models.CharField(
         max_length=32, choices=Status.choices, default=Status.PENDING
     )
-    overall_confidence = models.FloatField(null=True, blank=True)
+    # Confidence and timing belong to an ExtractionRun, not to the document;
+    # the serializer derives them from primary_run(). Status and error_message
+    # stay here because a document can fail before any engine runs at all.
     error_message = models.TextField(blank=True)
-    processing_time_ms = models.IntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -46,6 +49,56 @@ class Scan(models.Model):
 
     def __str__(self):
         return f"Scan #{self.pk} ({self.document_type}, {self.status})"
+
+    def primary_run(self):
+        """The run whose result the API reports for this scan.
+
+        Other engines' runs exist alongside it for comparison; the API shows
+        one so the contract stays stable.
+        """
+        runs = list(self.runs.all())
+        for run in runs:
+            if run.engine == PRIMARY_ENGINE:
+                return run
+        return runs[0] if runs else None
+
+
+class ExtractionRun(models.Model):
+    """One engine's attempt at reading one document.
+
+    A scan can be read by several engines so their results can be compared on
+    byte-identical input. Everything an engine produces — readings, fields,
+    confidence, timing — hangs off the run rather than the scan, so results
+    never blur together.
+    """
+
+    class Engine(models.TextChoices):
+        TESSERACT = "tesseract", "Tesseract"
+        PADDLE = "paddle", "PaddleOCR"
+
+    scan = models.ForeignKey(Scan, related_name="runs", on_delete=models.CASCADE)
+    engine = models.CharField(max_length=32, choices=Engine.choices)
+    engine_version = models.CharField(max_length=64, blank=True)
+    status = models.CharField(
+        max_length=32, choices=Scan.Status.choices, default=Scan.Status.PENDING
+    )
+    overall_confidence = models.FloatField(null=True, blank=True)
+    processing_time_ms = models.IntegerField(null=True, blank=True)
+    error_message = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+        constraints = [
+            # Re-running an engine replaces its previous result rather than
+            # accumulating copies.
+            models.UniqueConstraint(
+                fields=["scan", "engine"], name="unique_run_per_scan_engine"
+            )
+        ]
+
+    def __str__(self):
+        return f"Scan #{self.scan_id} via {self.engine} ({self.status})"
 
 
 class ScanReading(models.Model):
@@ -56,7 +109,9 @@ class ScanReading(models.Model):
     from where, instead of flattening everything into one blob.
     """
 
-    scan = models.ForeignKey(Scan, related_name="readings", on_delete=models.CASCADE)
+    run = models.ForeignKey(
+        "ExtractionRun", related_name="readings", on_delete=models.CASCADE
+    )
     side = models.CharField(max_length=16, choices=Side.choices)
     page_number = models.PositiveIntegerField(default=1)
     text = models.TextField(blank=True)
@@ -66,13 +121,13 @@ class ScanReading(models.Model):
         ordering = ["id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["scan", "side", "page_number"],
-                name="unique_reading_per_scan_side_page",
+                fields=["run", "side", "page_number"],
+                name="unique_reading_per_run_side_page",
             )
         ]
 
     def __str__(self):
-        return f"Scan #{self.scan_id} {self.side} p{self.page_number}"
+        return f"Run #{self.run_id} {self.side} p{self.page_number}"
 
 
 class ScanField(models.Model):
@@ -82,7 +137,9 @@ class ScanField(models.Model):
     values can be looked up, aggregated, and audited without unpacking JSON.
     """
 
-    scan = models.ForeignKey(Scan, related_name="fields", on_delete=models.CASCADE)
+    run = models.ForeignKey(
+        "ExtractionRun", related_name="fields", on_delete=models.CASCADE
+    )
     key = models.CharField(max_length=64)
     value = models.TextField(blank=True, null=True)
     confidence = models.FloatField(default=0.0)
@@ -99,7 +156,7 @@ class ScanField(models.Model):
         ordering = ["id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["scan", "key"], name="unique_field_per_scan"
+                fields=["run", "key"], name="unique_field_per_run"
             )
         ]
         indexes = [
@@ -110,4 +167,40 @@ class ScanField(models.Model):
         ]
 
     def __str__(self):
-        return f"Scan #{self.scan_id} {self.key}={self.value!r}"
+        return f"Run #{self.run_id} {self.key}={self.value!r}"
+
+
+class GroundTruth(models.Model):
+    """A human-verified value for one field of one scan.
+
+    The yardstick the extractors are measured against. Deliberately separate
+    from ScanField: that table records what a machine *read*, this one records
+    what is actually on the document. Comparing them is the whole evaluation.
+
+    A field genuinely absent from a document is recorded with value="" (the
+    correct answer is "nothing"), which is distinct from having no ground
+    truth for it yet.
+    """
+
+    scan = models.ForeignKey(
+        Scan, related_name="ground_truth", on_delete=models.CASCADE
+    )
+    key = models.CharField(max_length=64)
+    value = models.TextField(
+        blank=True, help_text="The correct value; blank means genuinely absent."
+    )
+    note = models.TextField(blank=True)
+    verified_by = models.CharField(max_length=128, blank=True)
+    verified_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name_plural = "ground truth"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["scan", "key"], name="unique_ground_truth_per_scan"
+            )
+        ]
+
+    def __str__(self):
+        return f"Scan #{self.scan_id} {self.key}={self.value!r} (truth)"

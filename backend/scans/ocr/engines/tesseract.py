@@ -1,18 +1,32 @@
-"""Thin adapter around pytesseract producing the line-list shape the
-engine-agnostic parser layer (scans/ocr/parsers/*) expects.
+"""Tesseract adapter.
+
+Wraps pytesseract and owns the deskew/binarize preprocessing it needs.
+pytesseract is a wrapper only — the `tesseract` binary must be on PATH.
 """
 import pytesseract
 from pytesseract import Output
 
+from ..preprocess import preprocess_for_ocr
 
-def run_ocr(preprocessed_image):
-    """Run pytesseract on a preprocessed (grayscale/binarized) array.
+NAME = "tesseract"
 
-    Returns: [{"text": str, "confidence": float, "bbox": [[x, y], ...]}, ...]
-    sorted top-to-bottom, confidence on a 0.0-1.0 scale.
-    """
-    data = pytesseract.image_to_data(preprocessed_image, output_type=Output.DICT)
 
+def version():
+    try:
+        return str(pytesseract.get_tesseract_version())
+    except Exception:  # pragma: no cover - depends on the host install
+        return ""
+
+
+def run(image):
+    """Deskew, binarize, then OCR a normalized PIL image."""
+    return _to_lines(pytesseract.image_to_data(
+        preprocess_for_ocr(image), output_type=Output.DICT
+    ))
+
+
+def _to_lines(data):
+    """Group pytesseract's per-word rows into the shared line-list shape."""
     grouped = {}
     order = []
     for index, text in enumerate(data["text"]):
@@ -44,13 +58,11 @@ def run_ocr(preprocessed_image):
             if entry["confidences"]
             else 0.0
         )
-        lines.append(
-            {
-                "text": " ".join(entry["words"]),
-                "confidence": confidence,
-                "bbox": [[x_min, y_min], [x_max, y_min], [x_max, y_max], [x_min, y_max]],
-            }
-        )
+        lines.append({
+            "text": " ".join(entry["words"]),
+            "confidence": confidence,
+            "bbox": [[x_min, y_min], [x_max, y_min], [x_max, y_max], [x_min, y_max]],
+        })
 
     lines.sort(key=lambda line: sum(point[1] for point in line["bbox"]) / len(line["bbox"]))
     return lines

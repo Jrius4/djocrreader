@@ -4,8 +4,12 @@ services:
     ports:
       - "8034:8034"
     volumes:
+      # `./backend` is bind-mounted whole, so /app/media resolves to
+      # ./backend/media on the host. Do NOT add a named volume for
+      # /app/media: it shadows this bind mount, and because db.sqlite3 comes
+      # through the bind mount either way, Docker and local runs would end up
+      # sharing one database while writing uploads to two different stores.
       - ./backend:/app
-      - backend_media:/app/media
     env_file:
       - ./backend/.env
     environment:
@@ -20,6 +24,8 @@ services:
       - "3034:3034"
     volumes:
       - ./frontend:/app
+      # Anonymous volumes keep the image's node_modules and the container's
+      # build output from being clobbered by the bind mount above.
       - /app/node_modules
       - /app/.next
     environment:
@@ -30,6 +36,3 @@ services:
       - INTERNAL_API_BASE_URL=http://backend:8034
     depends_on:
       - backend
-
-volumes:
-  backend_media:

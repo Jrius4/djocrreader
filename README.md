@@ -65,6 +65,13 @@ That last one matters: it measures how often a field was guessed by regex
 rather than read from a label, which is the main quality signal this pipeline
 produces.
 
+`Scan.overall_confidence` folds three signals together — per-value OCR
+confidence, match quality (a `pattern` hit is weighted at 0.35 of a `keyword`
+hit), and coverage across every expected field. It is a read-quality score,
+not a mean OCR confidence. Averaging only the fields that matched, as this
+once did, let a scan that found three pieces of garbage outscore one that
+found five good values.
+
 Every field the parser knows about gets a row whether or not it was found, so
 a missing value is recorded as an explicit `value=NULL` rather than an absent
 key. All three tables are browsable in the Django admin, and `ScanField` is
@@ -73,6 +80,78 @@ searchable across every scan.
 The API still returns `extracted_fields` as a keyed object and `raw_ocr_text`
 as one string — both are derived from these rows at serialization time, so the
 contract is unchanged.
+
+## Measuring accuracy
+
+Extraction quality is measured against human-verified ground truth, not
+against the confidence the engine reports about itself.
+
+```bash
+python manage.py import_ground_truth    # load labels from scans/fixtures/ground_truth.json
+python manage.py evaluate               # score stored readings against them
+python manage.py evaluate --source kenya --verbose
+```
+
+Ground truth is keyed by **source filename** (and `front+back` for two-sided
+scans), so one label set covers every re-upload of the same document. A field
+genuinely not printed on a document is labelled `""` — "the correct answer is
+nothing" is a different claim from "not labelled yet".
+
+Each field is scored into one of six outcomes. Five are self-explanatory;
+`spurious` is the one to watch:
+
+| Outcome | Meaning |
+|---|---|
+| `exact` / `normalized` | correct (normalized ignores case, spacing, date separators) |
+| `correct_absent` | the field is not on the document and nothing was read |
+| `missed` | the field is on the document and nothing was read |
+| `wrong` | a value was read, but not the right one |
+| **`spurious`** | **a value was read that is not on the document at all** |
+
+`spurious` is tracked separately because it is the most dangerous failure: it
+looks like a successful read. The regex fallback returning `REPUBLIC` as an ID
+number is this failure mode.
+
+### Current baseline (Tesseract + keyword/regex parsers)
+
+| Corpus | Accuracy |
+|---|---|
+| Synthetic fixtures | **100%** |
+| Real Ugandan national ID | **67%** (ID number wrong) |
+| Real Kenyan driving licence | **17%** |
+
+The synthetic number is why this must be measured on real documents: the
+fixtures are generated with the labels the parser looks for, so they test the
+parser against its own assumptions. On a real Kenyan licence every extracted
+field is wrong — including `expiry_date`, which picks up the date of birth.
+
+Notably the raw OCR *does* contain the right values. The character
+recognition is not the bottleneck; layout-free field extraction is.
+
+### Where uploaded files live
+
+`MEDIA_ROOT` is `backend/media/`, and `docker-compose.yml` bind-mounts
+`./backend` whole — so Docker runs and local `runserver` runs write uploads to
+the **same** directory.
+
+Do not add a named volume for `/app/media`. It shadows that bind mount, and
+because `db.sqlite3` arrives through the bind mount either way, the two setups
+would share one database while writing files to two different stores. The
+result is rows pointing at files that exist in only one of them.
+
+Tests use a throwaway `MEDIA_ROOT` via `IsolatedMediaMixin`
+(`scans/tests/support.py`). Django does not isolate `MEDIA_ROOT` by default,
+so without it every upload test leaves its file in the real corpus directory.
+Apply the mixin to any test class that posts a file.
+
+### Re-scoring without re-running OCR
+
+Because readings live in `ScanField` rather than a JSON blob, the scoring
+formula can change and the whole corpus be re-scored from stored rows:
+
+```bash
+python manage.py rescore --dry-run
+```
 
 ## Quick start (no Docker)
 

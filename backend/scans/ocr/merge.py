@@ -54,7 +54,36 @@ def combine_raw_text(sections):
     return "\n\n".join(f"--- {label} ---\n{text}" for label, text in non_empty)
 
 
+# What a match is worth once OCR confidence is taken into account. A pattern
+# hit is an unanchored regex that swept the whole image, so it is discounted
+# heavily: on real cards that fallback returns things like "REPUBLIC" as an
+# ID number at 96% OCR confidence.
+QUALITY_WEIGHT = {"keyword": 1.0, "pattern": 0.35, None: 0.0}
+
+
 def overall_confidence(fields):
-    """Mean confidence across fields that actually found a value."""
-    found = [f["confidence"] for f in fields.values() if f.get("value")]
-    return sum(found) / len(found) if found else 0.0
+    """Score a reading on how much it found *and* how well it found it.
+
+    Three signals multiplied together:
+
+    * the OCR confidence of each value,
+    * the match quality — a labelled hit outranks a regex guess,
+    * coverage — the mean is taken over *every* expected field, so the ones
+      that found nothing drag the score down.
+
+    Averaging only the fields that matched (the previous behaviour) meant a
+    scan finding three pieces of garbage scored higher than one finding five
+    good values and missing one. A real Ugandan ID scored 0.86 "success" with
+    every field wrong; under this scoring the same reading lands near 0.15.
+    """
+    if not fields:
+        return 0.0
+
+    total = 0.0
+    for field in fields.values():
+        if not field.get("value"):
+            continue
+        weight = QUALITY_WEIGHT.get(field.get("matched_by"), 0.0)
+        total += (field.get("confidence") or 0.0) * weight
+
+    return total / len(fields)

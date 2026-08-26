@@ -1,0 +1,70 @@
+{
+  "_comment": [
+    "Human-verified values, read off the documents themselves \u2014 not from OCR output.",
+    "Keyed by source filename (Django's random upload suffix is stripped), so one",
+    "label set covers every re-upload of the same image.",
+    "An empty string means the field is genuinely not printed on that document,",
+    "which is a different claim from 'we have not labelled it yet'.",
+    "A two-sided scan is keyed 'front+back', because the back can supply fields the front does not carry."
+  ],
+  "DIGITAL-driving-licence-in-kenya": {
+    "document_type": "drivers_license",
+    "note": "NTSA specimen card. Front only. No licence-class panel printed.",
+    "fields": {
+      "full_name": "John Doe",
+      "license_number": "ABCD123",
+      "date_of_birth": "19.02.1987",
+      "expiry_date": "23.03.2017",
+      "license_class": "",
+      "address": "Machakos"
+    }
+  },
+  "Gap-in-Citizen-Registration-845x475": {
+    "document_type": "national_id",
+    "note": "Ugandan specimen card (watermarked SCANNABLEFAKEID), photographed at an angle. Placeholder dates are what is actually printed. No issue date or address on this card.",
+    "fields": {
+      "full_name": "RACHEL DAVIS",
+      "id_number": "AA00000000AA0A",
+      "date_of_birth": "00.00.0000",
+      "sex": "F",
+      "date_of_issue": "",
+      "address": ""
+    }
+  },
+  "id_front": {
+    "document_type": "national_id",
+    "note": "Synthetic fixture, front only.",
+    "fields": {
+      "full_name": "MUKASA",
+      "id_number": "CM12345678AB9C",
+      "date_of_birth": "14/03/1990",
+      "sex": "FEMALE",
+      "date_of_issue": "",
+      "address": ""
+    }
+  },
+  "licence": {
+    "document_type": "drivers_license",
+    "note": "Synthetic PDF fixture.",
+    "fields": {
+      "full_name": "OKELLO",
+      "license_number": "DL9988776655",
+      "date_of_birth": "21/11/1985",
+      "expiry_date": "30/09/2028",
+      "license_class": "B",
+      "address": "4 ENTEBBE ROAD"
+    }
+  },
+  "id_front+id_back": {
+    "document_type": "national_id",
+    "note": "Synthetic fixture, both sides. The back carries address and issue date.",
+    "fields": {
+      "full_name": "MUKASA",
+      "id_number": "CM12345678AB9C",
+      "date_of_birth": "14/03/1990",
+      "sex": "FEMALE",
+      "date_of_issue": "02/06/2019",
+      "address": "12 KAMPALA ROAD"
+    }
+  }
+}

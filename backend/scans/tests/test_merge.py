@@ -95,12 +95,68 @@ class RawTextTests(SimpleTestCase):
 
 
 class OverallConfidenceTests(SimpleTestCase):
-    def test_averages_only_fields_that_found_a_value(self):
-        result = overall_confidence({
-            "a": field("X", 0.8), "b": field("Y", 1.0), "c": empty(),
-        })
+    """The score has to reflect coverage and match quality, not just OCR.
 
-        self.assertAlmostEqual(result, 0.9)
+    Every case below is anchored on a real reading that is already in the
+    database, because the synthetic fixtures scored 94% while real documents
+    failed completely.
+    """
+
+    def test_a_clean_full_read_scores_high(self):
+        """Six of six, every value read from its own label."""
+        fields = {f"f{i}": field("X", 0.94) for i in range(6)}
+
+        self.assertAlmostEqual(overall_confidence(fields), 0.94)
+
+    def test_missing_fields_drag_the_score_down(self):
+        """Coverage counts: finding half the fields cannot score full marks."""
+        fields = {"a": field("X", 0.9), "b": field("Y", 0.9), "c": empty()}
+
+        # Two clean hits out of three expected fields.
+        self.assertAlmostEqual(overall_confidence(fields), 0.6)
+
+    def test_real_ugandan_id_no_longer_reports_high_confidence(self):
+        """Scan #24: three pattern guesses, nothing correct, previously 0.86.
+
+        id_number came back as the word "REPUBLIC" at 0.96 OCR confidence
+        while full_name, date_of_issue and address were never found.
+        """
+        fields = {
+            "id_number": field("REPUBLIC", 0.96, "pattern"),
+            "date_of_birth": field("00.00.0000", 0.85, "pattern"),
+            "sex": field("F", 0.76, "pattern"),
+            "full_name": empty(),
+            "date_of_issue": empty(),
+            "address": empty(),
+        }
+
+        score = overall_confidence(fields)
+
+        self.assertLess(score, 0.6, "must fall below the success threshold")
+        self.assertLess(score, 0.25)
+
+    def test_real_kenyan_licence_no_longer_reports_high_confidence(self):
+        """Scan #14: expiry_date held the date of birth. 0 of 6 correct."""
+        fields = {
+            "license_number": field("4%, |", 0.42, "keyword"),
+            "date_of_birth": field("\u201c Machakos.", 0.45, "keyword"),
+            "expiry_date": field("19.02.1987", 0.40, "pattern"),
+            "full_name": empty(),
+            "license_class": empty(),
+            "address": empty(),
+        }
+
+        self.assertLess(overall_confidence(fields), 0.6)
+
+    def test_a_confident_guess_scores_below_a_less_confident_label(self):
+        """The core inversion the old scoring got wrong."""
+        guessed = {"id_number": field("REPUBLIC", 0.96, "pattern")}
+        labelled = {"id_number": field("CM12345678", 0.70, "keyword")}
+
+        self.assertLess(overall_confidence(guessed), overall_confidence(labelled))
 
     def test_zero_when_nothing_was_found(self):
         self.assertEqual(overall_confidence({"a": empty()}), 0.0)
+
+    def test_zero_for_an_empty_result(self):
+        self.assertEqual(overall_confidence({}), 0.0)

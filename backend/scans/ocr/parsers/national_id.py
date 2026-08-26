@@ -7,11 +7,11 @@ SEX_PATTERN = re.compile(r"\b(MALE|FEMALE|[MF])\b", re.IGNORECASE)
 
 FIELD_KEYWORDS = {
     "full_name": ["name", "surname", "full name"],
-    "id_number": ["id no", "id number", "card no"],
+    "id_number": ["id no", "id number", "card no", "passport card no."],
     "date_of_birth": ["date of birth", "dob", "d.o.b", "born"],
     "sex": ["sex", "gender"],
-    "date_of_issue": ["date of issue", "issued", "issue date"],
-    "address": ["address", "residence"],
+    "date_of_issue": ["date of issue", "issued", "issue date","issued on"],
+    "address": ["address", "residence", "place of birth"],
 }
 
 
