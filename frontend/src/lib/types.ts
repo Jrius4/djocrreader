@@ -128,6 +128,19 @@ export interface EngineInfo {
   timeout_ms: number;
 }
 
+/**
+ * What the warm-up probe found. `key_rejected` is only ever true when the
+ * endpoint actually answered 401 — a probe that could not connect proves
+ * nothing about the credential and leaves it false.
+ */
+export interface WakeResult {
+  warming: boolean;
+  available: boolean;
+  woke?: boolean;
+  key_rejected?: boolean;
+  message?: string;
+}
+
 /** One check digit's verdict, keyed by the field it protects. */
 export interface MrzChecks {
   document_number: boolean;

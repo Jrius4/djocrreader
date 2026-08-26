@@ -39,6 +39,17 @@ class ReaderAsleep(ReaderError):
     """The endpoint never woke within the retry budget."""
 
 
+class ReaderUnauthorized(ReaderError):
+    """The endpoint refused our bearer token.
+
+    Kept apart from ReaderRejected because the two need opposite handling: a
+    rejected request might succeed with different input, while a rejected key
+    will fail identically forever. Retrying it is pure waste, and reporting it
+    as "asleep" — which is what a connection drop mid-upload looks like — sends
+    whoever is debugging to the wrong place entirely.
+    """
+
+
 class ReaderTimeout(ReaderError):
     """A single request exceeded the configured timeout."""
 

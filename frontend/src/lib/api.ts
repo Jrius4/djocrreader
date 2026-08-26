@@ -7,6 +7,7 @@ import type {
   ScanDetail,
   ScanListItem,
   VisionReadDetail,
+  WakeResult,
 } from "./types";
 
 function clean(url: string) {
@@ -192,13 +193,18 @@ export function listEngines(signal?: AbortSignal): Promise<EngineInfo[]> {
  * files.
  *
  * Never rejects: not waking is a slower first read, not an error worth
- * interrupting anyone over.
+ * interrupting anyone over. It does, however, return what it found — the probe
+ * is the earliest point at which a rejected API key can be reported, and that
+ * one *is* worth saying before someone picks two files and waits out an
+ * upload that was never going to work.
  */
-export async function warmEngine(name: EngineName): Promise<void> {
+export async function warmEngine(name: EngineName): Promise<WakeResult | null> {
   try {
-    await request(`/api/vision/readers/${name}/wake/`, { method: "POST" });
+    return await request<WakeResult>(`/api/vision/readers/${name}/wake/`, {
+      method: "POST",
+    });
   } catch {
-    /* best effort by design */
+    return null; // best effort by design
   }
 }
 

@@ -22,6 +22,7 @@ from .readers import (
     ReaderAsleep,
     ReaderRejected,
     ReaderTimeout,
+    ReaderUnauthorized,
     ReaderUnavailable,
     get_reader,
     reader_status,
@@ -38,6 +39,10 @@ logger = logging.getLogger(__name__)
 # so the frontend's one error normalizer handles both apps.
 FAILURES = [
     (ReaderUnavailable, VisionRead.Error.READER_UNAVAILABLE,
+     status.HTTP_503_SERVICE_UNAVAILABLE),
+    # Configured, reachable, and refusing us: a deployment problem rather than
+    # a bad request, so it sits with "unavailable" rather than with the 4xx.
+    (ReaderUnauthorized, VisionRead.Error.READER_UNAUTHORIZED,
      status.HTTP_503_SERVICE_UNAVAILABLE),
     (ReaderAsleep, VisionRead.Error.READER_ASLEEP,
      status.HTTP_503_SERVICE_UNAVAILABLE),
@@ -167,8 +172,16 @@ def wake_reader(request, name):
             status=status.HTTP_200_OK,
         )
 
-    woke = get_reader(name).wake()
-    return Response({"warming": True, "available": True, "woke": woke})
+    result = get_reader(name).wake()
+    return Response({
+        "warming": True,
+        "available": True,
+        "woke": result["woke"],
+        # Surfaced now so a misconfigured key is visible while files are still
+        # being chosen, instead of as a failed upload a minute later.
+        "key_rejected": result["key_rejected"],
+        "message": result["message"],
+    })
 
 
 def default_reader():

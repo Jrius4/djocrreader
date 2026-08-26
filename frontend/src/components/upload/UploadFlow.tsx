@@ -26,6 +26,8 @@ export function UploadFlow({ spec }: { spec: DocumentSpec }) {
   const [error, setError] = useState<string | null>(null);
   const [engines, setEngines] = useState<EngineInfo[]>([]);
   const [engine, setEngine] = useState<EngineInfo | null>(null);
+  /** Set only when the warm-up probe actually saw a 401. */
+  const [keyRejected, setKeyRejected] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   // The catalog decides what this deployment can actually do, so the form
@@ -45,9 +47,18 @@ export function UploadFlow({ spec }: { spec: DocumentSpec }) {
   function selectEngine(next: EngineInfo) {
     setEngine(next);
     setError(null);
+    setKeyRejected(null);
+    if (!next.needs_warmup) return;
+
     // Start the GPU booting now, while files are still being chosen — a cold
     // start costs ~30s, and this is the only moment it is free to spend.
-    if (next.needs_warmup) void warmEngine(next.name);
+    //
+    // The probe is also the earliest point a rejected API key can surface. A
+    // wrong key fails every upload identically, so saying it here beats
+    // letting someone pick two files and wait out a doomed request.
+    void warmEngine(next.name).then((result) => {
+      if (result?.key_rejected) setKeyRejected(result.message ?? "");
+    });
   }
 
   function reset() {
@@ -183,6 +194,18 @@ export function UploadFlow({ spec }: { spec: DocumentSpec }) {
           </div>
 
           <div aria-live="polite" className="space-y-2">
+            {keyRejected !== null ? (
+              <p className="flex items-start gap-2 rounded-lg bg-badge-red px-3.5 py-3 text-sm text-badge-red-ink">
+                <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span>
+                  <strong className="font-semibold">
+                    {engine?.label} rejected this deployment&rsquo;s API key.
+                  </strong>{" "}
+                  {keyRejected ||
+                    "Reads with this reader will fail until it is corrected."}
+                </span>
+              </p>
+            ) : null}
             {[frontError, backError, error].filter(Boolean).map((message) => (
               <p
                 key={message}

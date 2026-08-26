@@ -12,7 +12,7 @@ from django.test import TestCase, override_settings
 
 from scans.tests.support import IsolatedMediaMixin
 from vision.models import VisionRead
-from vision.readers import ReaderAsleep, ReaderTimeout
+from vision.readers import ReaderAsleep, ReaderTimeout, ReaderUnauthorized
 from vision.readers import glm
 
 from .fixtures.responses import (
@@ -157,6 +157,29 @@ class FailureTests(IsolatedMediaMixin, TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["error"], "reader_asleep")
 
+    def test_a_rejected_api_key_is_its_own_error_not_a_generic_rejection(self):
+        """A bad key is a deployment problem, and the message has to say so.
+
+        Reported as 503 rather than 502: the reader is configured but unusable,
+        which is the same shape of problem as it not being configured at all.
+        """
+        def refused(image, on_wake=None):
+            raise ReaderUnauthorized(
+                "The model endpoint rejected the API key. Check that "
+                "GLM_OCR_API_KEY in backend/.env matches the Modal secret."
+            )
+
+        with configured(), _stub_read_page(refused):
+            response = self.post()
+
+        self.assertEqual(response.status_code, 503)
+        body = response.json()
+        self.assertEqual(body["error"], "reader_unauthorized")
+        self.assertIn("GLM_OCR_API_KEY", body["message"])
+
+        read = VisionRead.objects.get(pk=body["read_id"])
+        self.assertEqual(read.error_code, "reader_unauthorized")
+
     def test_a_timeout_is_a_504(self):
         def slow(image, on_wake=None):
             raise ReaderTimeout("The model did not answer within 300s.")
@@ -269,17 +292,38 @@ class CatalogTests(TestCase):
 class WakeTests(TestCase):
     URL = "/api/vision/readers/glm/wake/"
 
-    def test_waking_a_configured_reader_reports_success(self):
+    def _wake(self, result):
         original = glm.wake
-        glm.wake = lambda: True
+        glm.wake = lambda: result
         try:
             with configured():
-                body = self.client.post(self.URL).json()
+                return self.client.post(self.URL).json()
         finally:
             glm.wake = original
 
+    def test_waking_a_configured_reader_reports_success(self):
+        body = self._wake({"woke": True, "key_rejected": False, "message": ""})
+
         self.assertTrue(body["warming"])
         self.assertTrue(body["woke"])
+        self.assertFalse(body["key_rejected"])
+
+    def test_a_rejected_key_is_reported_at_selection_time(self):
+        """The whole point of probing early: say it before anyone uploads."""
+        body = self._wake({
+            "woke": False, "key_rejected": True,
+            "message": "The model endpoint rejected the API key.",
+        })
+
+        self.assertTrue(body["key_rejected"])
+        self.assertIn("rejected the API key", body["message"])
+
+    def test_a_container_that_is_merely_booting_is_not_reported_as_a_key_problem(self):
+        """"We could not tell" must not be dressed up as evidence."""
+        body = self._wake({"woke": False, "key_rejected": False, "message": ""})
+
+        self.assertFalse(body["woke"])
+        self.assertFalse(body["key_rejected"])
 
     def test_waking_an_unconfigured_reader_is_not_an_error(self):
         """Not waking is a slower first read, not a failure."""

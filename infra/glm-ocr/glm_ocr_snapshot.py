@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import modal
 
+from deployment_logging import format_command, redact_command
+
 # ─── Config ─────────────────────────────────────────────────────────────────
 MODEL_ID = "zai-org/GLM-OCR"
 SERVED_NAME = "glm-ocr"
@@ -73,6 +75,11 @@ glm_ocr_image = (
         "/root/cors_wrapper.py",
         copy=True,
     )
+    .add_local_file(
+        str(__import__("pathlib").Path(__file__).parent / "deployment_logging.py"),
+        "/root/deployment_logging.py",
+        copy=True,
+    )
     .env({
         "HF_XET_HIGH_PERFORMANCE": "1",
         "VLLM_SERVER_DEV_MODE": "1",
@@ -94,7 +101,9 @@ app = modal.App("glm-ocr")
 # ─── vLLM lifecycle helpers (shared pattern with unlimited_ocr_snapshot) ───
 def _check_running(p: subprocess.Popen) -> None:
     if (rc := p.poll()) is not None:
-        raise subprocess.CalledProcessError(rc, cmd=p.args)
+        # CalledProcessError renders cmd in its message. Never let the bearer
+        # token hitch a ride into Modal's exception logs.
+        raise subprocess.CalledProcessError(rc, cmd=redact_command(p.args))
 
 
 def _wait_ready(process: subprocess.Popen, timeout: int = 20 * MINUTES, port: int = None) -> None:
@@ -176,7 +185,7 @@ class GlmOcrServer:
         if api_key:
             cmd += ["--api-key", api_key]
 
-        print("launching:", " ".join(cmd))
+        print("launching:", format_command(cmd))
         self.process = subprocess.Popen(cmd)
         _wait_ready(self.process, port=VLLM_PORT)
         print("vLLM ready on internal port, starting CORS wrapper...")

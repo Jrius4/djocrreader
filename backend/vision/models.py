@@ -21,6 +21,7 @@ class VisionRead(models.Model):
 
     class Error(models.TextChoices):
         READER_UNAVAILABLE = "reader_unavailable", "Reader not configured"
+        READER_UNAUTHORIZED = "reader_unauthorized", "Endpoint refused the API key"
         READER_ASLEEP = "reader_asleep", "Endpoint did not wake"
         READER_TIMEOUT = "reader_timeout", "Model timed out"
         READER_REJECTED = "reader_rejected", "Model rejected the request"

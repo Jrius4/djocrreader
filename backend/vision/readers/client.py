@@ -18,13 +18,26 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import ReaderAsleep, ReaderRejected, ReaderTimeout
+from . import ReaderAsleep, ReaderRejected, ReaderTimeout, ReaderUnauthorized
 
 logger = logging.getLogger(__name__)
 
 # Statuses a waking or overloaded container returns. Everything else is a real
 # answer and must not be retried — retrying a 400 just burns the timeout.
 WAKE_STATUSES = {502, 503, 504}
+
+# The endpoint refused our credential. Never retried: the same key will be
+# refused every time, and the retry ladder would spend 48 seconds proving it.
+AUTH_STATUSES = {401, 403}
+
+AUTH_HELP = (
+    "The model endpoint rejected the API key. Modal secret values cannot be "
+    "read back (`modal secret list` shows names only), so recover "
+    "deterministically: rotate API_KEY in the Modal secret "
+    "`unlimited-ocr-auth` and GLM_OCR_API_KEY in backend/.env to the same new "
+    "value, redeploy infra/glm-ocr/glm_ocr_snapshot.py so its memory snapshot "
+    "contains the new key, and confirm GLM_OCR_URL points at that deployment."
+)
 
 
 def endpoint_host(url):
@@ -75,6 +88,11 @@ class VisionEndpoint:
         """
         with httpx.Client(timeout=timeout or self.connect_timeout) as client:
             response = client.get(self.url + "/v1/models", headers=self._headers())
+            # A probe is the cheapest place to discover a bad key, and the
+            # earliest: the UI fires it when the engine is picked, long before
+            # anyone has uploaded anything.
+            if response.status_code in AUTH_STATUSES:
+                raise ReaderUnauthorized(_auth_error_message(response, self._api_key))
             response.raise_for_status()
             return response.json()
 
@@ -109,6 +127,11 @@ class VisionEndpoint:
                     last_error = exc
                     continue
 
+                if response.status_code in AUTH_STATUSES:
+                    raise ReaderUnauthorized(
+                        _auth_error_message(response, self._api_key)
+                    )
+
                 if response.status_code in WAKE_STATUSES:
                     last_error = httpx.HTTPStatusError(
                         "HTTP {}".format(response.status_code),
@@ -142,3 +165,11 @@ def _error_message(response):
     if isinstance(error, str):
         return error
     return "The model rejected the request (HTTP {}).".format(response.status_code)
+
+
+def _auth_error_message(response, api_key):
+    """Build actionable auth help without reflecting a credential upstream."""
+    detail = _error_message(response)
+    if api_key:
+        detail = detail.replace(api_key, "[REDACTED]")
+    return "{} (endpoint said: {})".format(AUTH_HELP, detail)

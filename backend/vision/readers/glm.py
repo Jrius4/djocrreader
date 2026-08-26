@@ -16,7 +16,7 @@ import time
 
 from django.conf import settings
 
-from . import ReaderUnavailable
+from . import ReaderUnauthorized, ReaderUnavailable
 from .client import VisionEndpoint, endpoint_host
 
 logger = logging.getLogger(__name__)
@@ -149,19 +149,32 @@ def _endpoint(cfg):
 
 
 def wake():
-    """Fire the cheapest call that boots the container. Returns True if it woke.
+    """Fire the cheapest call that boots the container.
 
     Called from the UI the moment a user picks this engine, so the ~30s cold
     start overlaps with them choosing files instead of with their upload.
+
+    Returns {"woke", "key_rejected", "message"}. The distinction matters: a
+    probe that fails because the container is still booting is normal and
+    resolves itself, while one that fails because the key is wrong will fail
+    forever — and is worth saying now, rather than after someone has picked two
+    files and waited out an upload.
+
+    `key_rejected` is True only when a 401 was actually seen. Anything else
+    leaves it False, because "we could not tell" is not evidence of a problem.
     """
     cfg = config()
     try:
         _endpoint(cfg).models()
+    except ReaderUnauthorized as exc:
+        logger.warning("wake probe for %s was refused: the API key was rejected",
+                       endpoint_host(cfg["url"]))
+        return {"woke": False, "key_rejected": True, "message": str(exc)}
     except Exception as exc:  # noqa: BLE001 - a probe must never propagate
         logger.info("wake probe for %s did not complete: %s",
                     endpoint_host(cfg["url"]), type(exc).__name__)
-        return False
-    return True
+        return {"woke": False, "key_rejected": False, "message": ""}
+    return {"woke": True, "key_rejected": False, "message": ""}
 
 
 def encode_image(image, max_edge_px):

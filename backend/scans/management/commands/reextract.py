@@ -34,6 +34,16 @@ class Command(BaseCommand):
             action="store_true",
             help="Re-run even where this engine already has a result.",
         )
+        parser.add_argument(
+            "--limit",
+            type=int,
+            help=(
+                "Stop after this many documents. PaddleOCR's memory grows as "
+                "it runs and gets OOM-killed part-way through a large sweep, "
+                "so chunk it: repeat the command without --force and each "
+                "fresh process picks up where the last one stopped."
+            ),
+        )
 
     def handle(self, *args, **options):
         engine_name = options["engine"]
@@ -56,7 +66,13 @@ class Command(BaseCommand):
         done = skipped = failed = 0
         durations = []
 
+        limit = options.get("limit")
+
         for scan in scans:
+            if limit is not None and done + failed >= limit:
+                self.stdout.write(f"  stopping at --limit {limit}")
+                break
+
             existing = scan.runs.filter(engine=engine_name).first()
             if existing and not options["force"]:
                 skipped += 1

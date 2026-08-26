@@ -82,6 +82,17 @@ the `*_valid` branches.
 **A digit repair may rescue a read, never manufacture one.** `repair_digits`
 only survives if the check digit passes *after* the repair.
 
+## The wake probe
+
+`POST /api/vision/readers/{name}/wake/` exists to overlap the ~30s cold start
+with someone choosing files. It doubles as the earliest and cheapest place to
+catch a wrong key, so it returns `{woke, key_rejected, message}` rather than a
+bare boolean.
+
+`key_rejected` is true **only** when a 401 was actually observed. A probe that
+could not connect proves nothing about the credential and leaves it false —
+"we could not tell" must not be dressed up as evidence.
+
 ## Confidence
 
 A VLM has no per-line confidence the way PP-OCR does. `mean_token_probability`
@@ -99,6 +110,13 @@ certainty we cannot measure, because `overall_confidence()` multiplies it.
 - **The key is never logged, stored, or serialized.** `VisionRead` stores an
   endpoint *host*. Catalog `unavailable_reason` strings name settings, never
   values. `test_client.py` asserts both.
+- **An auth failure is never retried.** `ReaderUnauthorized` is deliberately
+  separate from `ReaderRejected`: a rejected request might succeed with
+  different input, a rejected key will fail identically forever, and the wake
+  ladder can only spend 48 seconds proving it. Worse, before the proxy was
+  fixed that rejection arrived as a dropped connection — indistinguishable from
+  a cold start — so a wrong key reported itself as "the endpoint did not wake".
+  See [docs/glm-ocr.md](../../docs/glm-ocr.md#why-the-cors-wrapper-checks-the-token-too).
 - **Cost is bounded in two places.** `GLM_OCR_MAX_PAGES` caps pages per upload
   (every page is a separate paid GPU request) and `GLM_OCR_MAX_EDGE_PX`
   downscales before encoding (tokens scale with pixels).

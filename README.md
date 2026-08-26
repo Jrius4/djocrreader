@@ -117,6 +117,31 @@ container exercises both engines.
 docker compose exec backend python manage.py reextract --engine paddle
 ```
 
+### Running PaddleOCR without getting OOM-killed
+
+PaddleOCR's memory grows as it processes documents and Docker Desktop will
+kill the container part-way through a large sweep (`OOMKilled=true`,
+`Killed` in the log). Chunk it — each fresh process releases the models:
+
+```bash
+for i in $(seq 1 10); do
+  docker compose exec -T backend python manage.py reextract --engine paddle --limit 4
+done
+```
+
+Without `--force`, each run skips documents that engine has already read, so
+repeating the command simply advances. Interrupted runs leave a `pending`
+row; delete those before resuming or they are skipped as already-done.
+
+Two more things that bite on CPU:
+
+* `enable_mkldnn=False` is set deliberately — paddlepaddle 3.3 CPU crashes in
+  the text-detection model with `ConvertPirAttribute2RuntimeAttribute not
+  support` when oneDNN is active. It runs without it, but slower, so **treat
+  the timing column as pessimistic for Paddle**, not as a deployment number.
+* Model load costs roughly a minute per process, so smaller chunks trade
+  wall-clock for reliability.
+
 ### Comparing engines
 
 `reextract` re-reads documents **already on disk**, so every engine sees

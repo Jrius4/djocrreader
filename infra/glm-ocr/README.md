@@ -10,7 +10,14 @@ deploy path only, vendored so the service lives with the project.
 | File | What it is |
 |---|---|
 | `glm_ocr_snapshot.py` | The deployment — GLM-OCR via vLLM, snapshot cold starts |
-| `cors_wrapper.py` | ASGI proxy that adds CORS headers (recent vLLM dropped the flag). Not deployable on its own — it is copied into the image and run inside it |
+| `deployment_logging.py` | Redacts bearer values before launch commands or process errors are logged |
+| `cors_wrapper.py` | ASGI proxy that adds CORS headers (recent vLLM dropped the flag) and pre-checks the bearer token. Not deployable on its own — it is copied into the image and run inside it |
+| `test_cors_wrapper.py` | Tests the wrapper against a vLLM-shaped upstream, offline |
+
+```bash
+uv run --with starlette --with httpx python test_cors_wrapper.py
+python3 test_deployment_logging.py
+```
 
 No secrets are committed. See [`docs/glm-ocr.md`](../../docs/glm-ocr.md) for the
 model's behaviour, prompt contract, failure modes, and cost envelope.
@@ -30,6 +37,12 @@ endpoint — generate a fresh one, never reuse another workspace's:
 ```bash
 uv run modal secret create unlimited-ocr-auth API_KEY=$(openssl rand -hex 24)
 ```
+
+**Save that value.** Modal secrets cannot be read back, and the same value has
+to go into `backend/.env` as `GLM_OCR_API_KEY`. If the two ever drift apart the
+only remedy is to rotate both — and rotating needs a redeploy, because the key
+is baked into the memory snapshot. See [Rotating the
+key](../../docs/glm-ocr.md#rotating-the-key-the-snapshot-holds-the-old-one).
 
 Then deploy. First deploy takes 5–8 minutes (builds the vLLM image, downloads
 the model, loads it, captures the memory snapshot) and provisions an **A10G GPU
@@ -79,6 +92,16 @@ uv run modal app stop glm-ocr    # shut it down
 Changing any vLLM launch flag invalidates the snapshot; the next cold start
 re-captures it (~5 min). That is normal, not a failure.
 
+## Auth
+
+The endpoint is public on the internet; the bearer token is the only thing
+protecting it. It comes from the Modal secret `unlimited-ocr-auth`, which vLLM
+enforces via `--api-key` and `cors_wrapper.py` pre-checks before forwarding a
+request body — see [Why the CORS wrapper checks the token
+too](../../docs/glm-ocr.md#why-the-cors-wrapper-checks-the-token-too). Editing
+`cors_wrapper.py` requires a redeploy to take effect; it is baked into the
+image at build time.
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -89,4 +112,6 @@ re-captures it (~5 min). That is normal, not a failure.
 | `vllm: error: unrecognized arguments` | Someone added `--allowed-cors-origins`; remove it — `cors_wrapper.py` handles CORS |
 | Empty ` ```markdown ``` ` result | Wrong prompt. It must be exactly `Text Recognition:` |
 | `503` on the first call after idle | Waking from snapshot; the backend's client already retries for ~48s |
+| `401 Unauthorized` | Modal cannot reveal the saved secret value. Rotate `API_KEY` in `unlimited-ocr-auth` and `GLM_OCR_API_KEY` to the same new value, then redeploy so the snapshot receives it |
+| `401` followed by `URLError: Broken pipe` in the logs | An old wrapper without the bearer pre-check — redeploy to pick up the current `cors_wrapper.py` |
 | `uv sync` fails building `cbor2` (no Rust compiler) | Intel mac — keep the `cbor2<6` constraint in `pyproject.toml` |

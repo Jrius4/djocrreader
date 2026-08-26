@@ -75,7 +75,61 @@ the only thing protecting it. Treat it like a password:
 - It is never logged. The backend logs the endpoint *host* only, and
   `VisionRead.endpoint_host` stores a host, never a URL with credentials.
 - The catalog endpoint's `unavailable_reason` strings never quote it.
-- Rotate by re-running `modal secret create unlimited-ocr-auth API_KEY=...`.
+- Rotate with `modal secret create unlimited-ocr-auth API_KEY=... --force`,
+  then **redeploy** — see the trap below.
+
+### Rotating the key: the snapshot holds the old one
+
+Changing the secret alone is not enough, and the failure is silent.
+
+`glm_ocr_snapshot.py` reads `API_KEY` in `@modal.enter(snap=True)` and passes it
+to vLLM as `--api-key`. The memory snapshot is captured *after* that, so the
+running vLLM process — key and all — is what gets frozen. On a cold start
+`@modal.enter(snap=False)` only calls `/wake_up`; it never relaunches vLLM. The
+old key stays live.
+
+Modal's own rule is that "redeploying your Function with new configuration or
+new code" is what makes previous snapshots obsolete. A secret's *contents*
+changing is not code. So rotating means:
+
+```bash
+uv run modal secret create unlimited-ocr-auth API_KEY=<new> --force
+uv run modal deploy glm_ocr_snapshot.py     # invalidates the snapshot, rebakes the key
+```
+
+and putting the same value in `backend/.env` as `GLM_OCR_API_KEY`.
+
+Modal secrets cannot be read back, so if the key was never saved anywhere,
+rotating is the only way to get the two sides matching again.
+
+### Why the CORS wrapper checks the token too
+
+vLLM's `--api-key` middleware rejects on the request *headers*, before it reads
+the body. An OCR request body is a multi-megabyte base64 image, so the proxy is
+still writing when vLLM answers 401 and closes the socket. The write fails with
+`EPIPE`, `urllib` raises `URLError` rather than `HTTPError`, and the caller sees
+a dropped connection instead of "401 Unauthorized":
+
+```
+INFO: 127.0.0.1 - "POST /v1/chat/completions HTTP/1.1" 401 Unauthorized
+ERROR: Exception in ASGI application
+urllib.error.URLError: <urlopen error [Errno 32] Broken pipe>
+```
+
+That misreports badly. A dropped connection is exactly what a scale-to-zero
+cold start looks like, so the client retries for another ~48 seconds against a
+key that will never work, and then reports "the endpoint did not wake" — which
+sends whoever is debugging to Modal instead of to their `.env`.
+
+So `cors_wrapper.py` checks the bearer itself, **before** forwarding the body,
+mirroring vLLM's rule exactly: OPTIONS exempt, only `/v1` paths guarded, and
+the header must equal `Bearer <key>` verbatim. Mirroring matters in both
+directions — stricter and it would refuse calls the server would have served;
+more lenient (accepting a lowercase `bearer`, say) and it would forward a
+request vLLM then rejects, reopening the same broken pipe.
+
+vLLM's `--api-key` remains the real enforcement. The proxy only short-circuits
+the rejection it was going to make anyway.
 
 ## Cost envelope
 
@@ -98,6 +152,9 @@ unbounded upload would otherwise be a cost incident, not just a slow request.
 | "Could not reach the endpoint" on the first call after a quiet period | Cold start resetting the socket — retry transport errors, not just statuses |
 | `vllm: error: unrecognized arguments` in the deploy log | Someone passed `--allowed-cors-origins`. Recent vLLM dropped it; `cors_wrapper.py` handles CORS |
 | `404` / wrong model | The served model name is `glm-ocr`. `unlimited-ocr` is a *different* app (Baidu 3B) from the same original package |
+| `401 Unauthorized`, or a 503 `reader_unauthorized` from the app | Modal cannot reveal the saved secret value. Rotate `API_KEY` in `unlimited-ocr-auth` and `GLM_OCR_API_KEY` to the same new value, redeploy so the snapshot receives it, and confirm `GLM_OCR_URL` points at that deployment |
+| `401` in the container log *followed by* `URLError: Broken pipe` | An old `cors_wrapper.py` without the bearer pre-check. Redeploy: `modal deploy glm_ocr_snapshot.py` |
+| `cors_wrapper: bearer pre-check DISABLED` at startup | The wrapper did not inherit `API_KEY`. The secret is not attached, or the wrapper subprocess was given a stripped environment |
 | Snapshot "not created" on the first deploy | Normal — the model download and load happen before the snapshot is captured |
 
 ## How this repo consumes it

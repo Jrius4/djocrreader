@@ -12,7 +12,13 @@ import logging
 import httpx
 from django.test import SimpleTestCase, override_settings
 
-from vision.readers import ReaderAsleep, ReaderRejected, ReaderTimeout, ReaderUnavailable
+from vision.readers import (
+    ReaderAsleep,
+    ReaderRejected,
+    ReaderTimeout,
+    ReaderUnauthorized,
+    ReaderUnavailable,
+)
 from vision.readers import glm
 from vision.readers.client import VisionEndpoint, endpoint_host
 
@@ -126,6 +132,74 @@ class TransportTests(SimpleTestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("max_model_len", str(caught.exception))
 
+    def test_a_401_is_never_retried(self):
+        """The failure this whole change is about.
+
+        A wrong key is refused identically every time, so the wake ladder can
+        only spend 48 seconds proving it. Worse, before the proxy was fixed the
+        rejection arrived as a dropped connection, which the ladder treats as a
+        cold start — so a bad key reported itself as "the endpoint did not
+        wake", sending whoever was debugging to Modal instead of to their .env.
+        """
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(401, json={"error": {"message": "Unauthorized"}})
+
+        with self.assertRaises(ReaderUnauthorized) as caught:
+            self._endpoint(handler).chat({"model": "glm-ocr"})
+
+        self.assertEqual(len(calls), 1)
+        self.assertNotIsInstance(caught.exception, ReaderAsleep)
+
+    def test_the_401_message_says_what_to_go_and_check(self):
+        def handler(request):
+            return httpx.Response(401, json={"error": {"message": "Unauthorized"}})
+
+        with self.assertRaises(ReaderUnauthorized) as caught:
+            self._endpoint(handler).chat({"model": "glm-ocr"})
+
+        message = str(caught.exception)
+        self.assertIn("GLM_OCR_API_KEY", message)
+        self.assertIn("Modal secret", message)
+        self.assertIn("cannot be read back", message)
+        self.assertIn("rotate", message)
+        self.assertIn("redeploy", message)
+        # And it still relays what the endpoint itself said.
+        self.assertIn("Unauthorized", message)
+
+    def test_a_403_is_treated_the_same_way(self):
+        def handler(request):
+            return httpx.Response(403, json={"error": {"message": "Forbidden"}})
+
+        with self.assertRaises(ReaderUnauthorized):
+            self._endpoint(handler).chat({"model": "glm-ocr"})
+
+    def test_the_probe_reports_a_bad_key_rather_than_a_bare_status(self):
+        """The probe is the earliest, cheapest place to catch a wrong key."""
+        def handler(request):
+            return httpx.Response(401, json={"error": {"message": "Unauthorized"}})
+
+        with self.assertRaises(ReaderUnauthorized):
+            self._endpoint(handler).models()
+
+    def test_an_auth_failure_never_echoes_the_key_back(self):
+        def handler(request):
+            return httpx.Response(401, json={
+                "error": {
+                    "message": (
+                        "Invalid API key test-key-not-a-real-secret; use another"
+                    )
+                }
+            })
+
+        with self.assertRaises(ReaderUnauthorized) as caught:
+            self._endpoint(handler).chat({"model": "glm-ocr"})
+
+        self.assertNotIn("test-key-not-a-real-secret", str(caught.exception))
+        self.assertIn("[REDACTED]", str(caught.exception))
+
     def test_a_timeout_is_not_a_cold_start_and_is_not_retried(self):
         calls = []
 
@@ -159,6 +233,70 @@ class TransportTests(SimpleTestCase):
         )
 
         self.assertEqual(seen, [(2, 4)])
+
+
+class WakeProbeTests(SimpleTestCase):
+    """glm.wake() must tell a booting container apart from a bad key."""
+
+    def setUp(self):
+        import vision.readers.client as client_module
+        self.client_module = client_module
+        self._original_client = client_module.httpx.Client
+
+    def tearDown(self):
+        self.client_module.httpx.Client = self._original_client
+
+    def _serve(self, handler):
+        transport = httpx.MockTransport(handler)
+        real_client = self._original_client
+
+        def factory(*args, **kwargs):
+            kwargs["transport"] = transport
+            return real_client(*args, **kwargs)
+
+        self.client_module.httpx.Client = factory
+
+    def test_a_reachable_endpoint_reports_that_it_woke(self):
+        self._serve(lambda request: httpx.Response(200, json={"data": []}))
+
+        with configured():
+            result = glm.wake()
+
+        self.assertTrue(result["woke"])
+        self.assertFalse(result["key_rejected"])
+
+    def test_a_rejected_key_is_named_as_such(self):
+        self._serve(lambda request: httpx.Response(
+            401, json={"error": {"message": "Unauthorized"}}))
+
+        with configured():
+            result = glm.wake()
+
+        self.assertFalse(result["woke"])
+        self.assertTrue(result["key_rejected"])
+        self.assertIn("GLM_OCR_API_KEY", result["message"])
+
+    def test_a_container_still_booting_is_not_blamed_on_the_key(self):
+        """A probe that cannot connect proves nothing about the credential."""
+        def handler(request):
+            raise httpx.ConnectError("connection reset by peer")
+
+        self._serve(handler)
+        with configured():
+            result = glm.wake()
+
+        self.assertFalse(result["woke"])
+        self.assertFalse(result["key_rejected"])
+        self.assertEqual(result["message"], "")
+
+    def test_the_probe_never_raises_into_the_request(self):
+        """Not waking is a slower first read, never an error worth surfacing."""
+        def handler(request):
+            raise httpx.ConnectError("boom")
+
+        self._serve(handler)
+        with configured():
+            glm.wake()  # must not raise
 
 
 class SecretHandlingTests(SimpleTestCase):
