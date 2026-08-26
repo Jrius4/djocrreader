@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
 
-from scans.ocr.pdf import PdfRenderError, render_pdf_pages
+from scans.ocr.pdf import MAX_PDF_PAGES, PdfRenderError, render_pdf_pages
 
 from .fixtures.pdf_fixtures import build_encrypted_pdf_bytes, build_pdf_bytes
 
@@ -29,4 +29,16 @@ class RenderPdfPagesTests(SimpleTestCase):
         pdf_bytes = build_encrypted_pdf_bytes()
 
         with self.assertRaises(PdfRenderError):
+            render_pdf_pages(pdf_bytes)
+
+    def test_rejects_excessive_page_count(self):
+        pdf_bytes = build_pdf_bytes([[] for _ in range(MAX_PDF_PAGES + 1)])
+
+        with self.assertRaisesRegex(PdfRenderError, "at most"):
+            render_pdf_pages(pdf_bytes)
+
+    def test_rejects_excessive_rendered_dimensions(self):
+        pdf_bytes = build_pdf_bytes([[]], page_size=(10_000, 10_000))
+
+        with self.assertRaisesRegex(PdfRenderError, "dimensions are too large"):
             render_pdf_pages(pdf_bytes)
