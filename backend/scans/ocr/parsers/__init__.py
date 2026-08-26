@@ -6,9 +6,15 @@ PARSERS = {
 }
 
 
+class UnsupportedDocumentTypeError(ValueError):
+    """Raised when no parser is registered for a document type."""
+
+
 def parse_fields(document_type, lines):
-    """Dispatch to the parser for `document_type`; empty dict if unknown."""
+    """Dispatch to the parser registered for `document_type`."""
     parser = PARSERS.get(document_type)
     if parser is None:
-        return {}
+        raise UnsupportedDocumentTypeError(
+            f"No OCR parser is registered for document type {document_type!r}."
+        )
     return parser(lines)

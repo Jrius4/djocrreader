@@ -13,26 +13,29 @@ def render_pdf_pages(file_bytes, dpi=200):
     """
     try:
         document = pymupdf.open(stream=file_bytes, filetype="pdf")
-    except Exception as exc:
+    except RuntimeError as exc:
         raise PdfRenderError("Uploaded file is not a readable PDF.") from exc
 
-    if document.is_encrypted:
-        document.close()
-        raise PdfRenderError("Uploaded PDF is password-protected.")
-
-    if document.page_count == 0:
-        document.close()
-        raise PdfRenderError("Uploaded PDF has no pages.")
-
-    pages = []
     try:
-        for page in document:
-            pixmap = page.get_pixmap(dpi=dpi)
-            mode = "RGB" if pixmap.alpha == 0 else "RGBA"
-            image = Image.frombytes(mode, (pixmap.width, pixmap.height), pixmap.samples)
-            if image.mode != "RGB":
-                image = image.convert("RGB")
-            pages.append(image)
+        if document.is_encrypted:
+            raise PdfRenderError("Uploaded PDF is password-protected.")
+
+        if document.page_count == 0:
+            raise PdfRenderError("Uploaded PDF has no pages.")
+
+        pages = []
+        try:
+            for page in document:
+                pixmap = page.get_pixmap(dpi=dpi)
+                mode = "RGB" if pixmap.alpha == 0 else "RGBA"
+                image = Image.frombytes(
+                    mode, (pixmap.width, pixmap.height), pixmap.samples
+                )
+                if image.mode != "RGB":
+                    image = image.convert("RGB")
+                pages.append(image)
+        except RuntimeError as exc:
+            raise PdfRenderError("Uploaded PDF could not be rendered.") from exc
     finally:
         document.close()
 

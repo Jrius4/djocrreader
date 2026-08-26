@@ -3,17 +3,24 @@ import numpy as np
 from PIL import Image, ImageOps
 
 
+class ImageLoadError(ValueError):
+    """Raised when an uploaded image cannot be decoded."""
+
+
 def load_and_normalize(file_obj):
     """Load an uploaded image file, fix EXIF rotation, and force RGB.
 
     Phone-camera photos frequently carry an EXIF orientation tag that OCR
     engines don't read, so this must happen before the image is preprocessed.
     """
-    image = Image.open(file_obj)
-    image = ImageOps.exif_transpose(image)
-    if image.mode != "RGB":
-        image = image.convert("RGB")
-    return image
+    try:
+        with Image.open(file_obj) as source:
+            image = ImageOps.exif_transpose(source)
+            if image.mode != "RGB":
+                image = image.convert("RGB")
+            return image
+    except (OSError, Image.DecompressionBombError) as exc:
+        raise ImageLoadError("Uploaded file is not a readable image.") from exc
 
 
 def _deskew(gray):

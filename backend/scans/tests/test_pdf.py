@@ -1,3 +1,5 @@
+from unittest.mock import Mock, patch
+
 from django.test import SimpleTestCase
 
 from scans.ocr.pdf import PdfRenderError, render_pdf_pages
@@ -30,3 +32,21 @@ class RenderPdfPagesTests(SimpleTestCase):
 
         with self.assertRaises(PdfRenderError):
             render_pdf_pages(pdf_bytes)
+
+    @patch("scans.ocr.pdf.pymupdf.open")
+    def test_render_failure_raises_pdf_render_error_and_closes_document(self, open_pdf):
+        page = Mock()
+        page.get_pixmap.side_effect = RuntimeError("broken page data")
+        document = Mock(is_encrypted=False, page_count=1)
+        document.__iter__ = Mock(return_value=iter([page]))
+        open_pdf.return_value = document
+
+        with self.assertRaisesRegex(PdfRenderError, "could not be rendered"):
+            render_pdf_pages(b"%PDF")
+
+        document.close.assert_called_once()
+
+    @patch("scans.ocr.pdf.pymupdf.open", side_effect=TypeError("bad API call"))
+    def test_unexpected_open_errors_are_not_reclassified_as_invalid_pdf(self, _open_pdf):
+        with self.assertRaisesRegex(TypeError, "bad API call"):
+            render_pdf_pages(b"%PDF")
