@@ -3,20 +3,24 @@ from django.contrib import admin
 from .models import Scan, ScanField, ScanReading
 
 
-class ScanFieldInline(admin.TabularInline):
+class ReadOnlyInline(admin.TabularInline):
+    """Scans are immutable once created, so their rows are display-only."""
+
+    extra = 0
+    can_delete = False
+
+    def get_readonly_fields(self, request, obj=None):
+        return self.fields
+
+
+class ScanFieldInline(ReadOnlyInline):
     model = ScanField
-    extra = 0
-    can_delete = False
     fields = ["key", "value", "confidence", "matched_by", "side"]
-    readonly_fields = fields
 
 
-class ScanReadingInline(admin.TabularInline):
+class ScanReadingInline(ReadOnlyInline):
     model = ScanReading
-    extra = 0
-    can_delete = False
     fields = ["side", "page_number", "text"]
-    readonly_fields = fields
 
 
 @admin.register(Scan)

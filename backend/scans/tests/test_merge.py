@@ -5,14 +5,9 @@ from scans.ocr.merge import (
     merge_field_candidates,
     overall_confidence,
 )
+from scans.ocr.parsers.base import empty_field as empty
 
-
-def field(value, confidence=0.9, matched_by="keyword"):
-    return {"value": value, "confidence": confidence, "matched_by": matched_by}
-
-
-def empty():
-    return {"value": None, "confidence": 0.0, "matched_by": None}
+from .fixtures.factories import field
 
 
 class MergeFieldCandidatesTests(SimpleTestCase):

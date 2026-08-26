@@ -1,7 +1,6 @@
-import os
-
 from rest_framework import serializers
 
+from .files import file_extension
 from .models import Scan
 from .ocr.merge import combine_raw_text
 
@@ -21,7 +20,7 @@ def validate_upload(uploaded):
             f"File must be smaller than {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)}MB."
         )
 
-    extension = os.path.splitext(uploaded.name)[1].lstrip(".").lower()
+    extension = file_extension(uploaded.name)
     if extension not in ALLOWED_EXTENSIONS:
         allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
         raise serializers.ValidationError(
