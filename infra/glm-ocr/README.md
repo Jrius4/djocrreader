@@ -112,6 +112,8 @@ image at build time.
 | `vllm: error: unrecognized arguments` | Someone added `--allowed-cors-origins`; remove it — `cors_wrapper.py` handles CORS |
 | Empty ` ```markdown ``` ` result | Wrong prompt. It must be exactly `Text Recognition:` |
 | `503` on the first call after idle | Waking from snapshot; the backend's client already retries for ~48s |
-| `401 Unauthorized` | Modal cannot reveal the saved secret value. Rotate `API_KEY` in `unlimited-ocr-auth` and `GLM_OCR_API_KEY` to the same new value, then redeploy so the snapshot receives it |
+| `503` persisting for minutes, or repeated wake timeouts | GPU capacity, not your code. `uv run modal app logs glm-ocr` will say "waiting to be scheduled on a GPU_A10G worker". Nothing to fix; pre-warm `/health` and pass `--wake-timeout 300` |
+| `/health` returns 200 but every inference hangs | Someone called `POST /sleep`. Weights are unloaded and `restore()` only runs on a container restore, so a live container stays wedged; it self-heals on the next cold start. The bearer now guards `/sleep` — redeploy if an old wrapper is live |
+| `401 Unauthorized` | **Do not rotate first.** Confirm the endpoint is awake (a cold container answers 503, not 401), then check whether it accepts the key in `backend/.env` via `curl -H "Authorization: Bearer $GLM_OCR_API_KEY" $GLM_OCR_URL/v1/models`. A 200 means only the caller is stale — Docker reads `env_file` once at container creation, so `docker compose up -d --force-recreate backend`. Rotate only if the secret is genuinely lost: `./rotate_key.sh` |
 | `401` followed by `URLError: Broken pipe` in the logs | An old wrapper without the bearer pre-check — redeploy to pick up the current `cors_wrapper.py` |
 | `uv sync` fails building `cbor2` (no Rust compiler) | Intel mac — keep the `cbor2<6` constraint in `pyproject.toml` |

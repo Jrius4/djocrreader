@@ -365,7 +365,12 @@ class Command(BaseCommand):
         if any(not str(page.get("markdown") or "").strip() for page in pages):
             raise CommandError("GLM returned an empty OCR page.")
 
-        text = str(body.get("raw_ocr_text") or "").upper()
+        # Markers are checked against the model's verbatim answer, not against
+        # `raw_ocr_text`. That field is derived: pipeline.py builds it from the
+        # label/value line records that field extraction returns, so a standalone
+        # title line ("OCR STACK VERIFICATION") is legitimately dropped from it.
+        # Asserting a document title against it fails a perfectly good read.
+        text = "\n".join(str(page.get("markdown") or "") for page in pages).upper()
         positions = []
         for marker in markers:
             position = text.find(marker.upper())

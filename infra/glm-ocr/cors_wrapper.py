@@ -69,6 +69,18 @@ HOP_BY_HOP = frozenset({
 
 BODY_METHODS = ("POST", "PUT", "PATCH")
 
+# Paths served without a bearer. Only /health, and only because
+# glm_ocr_snapshot.py's _wait_ready probes it before the key is in play.
+#
+# This is an allowlist rather than the "/v1 prefix" test vLLM uses, because the
+# image sets VLLM_SERVER_DEV_MODE=1, which exposes /sleep and /wake_up -- and
+# those do not start with /v1, so vLLM's own --api-key middleware ignores them
+# too. Combined with unauthenticated=True at the Modal layer, that left anyone
+# on the internet able to POST /sleep and unload the model from the GPU. Worse
+# than it sounds: /health keeps answering 200 afterwards, so nothing detects it
+# while every inference request hangs until its timeout.
+OPEN_PATHS = frozenset({"/health"})
+
 
 def authorized(request):
     """Mirror vLLM's own --api-key rule, exactly.
@@ -81,10 +93,15 @@ def authorized(request):
       headers, which is precisely the 401-mid-upload that breaks the pipe.
       Accepting a lowercase "bearer" scheme, say, would do it.
 
-    So this replicates vllm.entrypoints.openai.api_server's middleware: OPTIONS
-    is exempt (CORS preflights carry no credentials), only /v1 paths are
-    guarded (leaving /health open for the startup probe in
-    glm_ocr_snapshot.py), and the header must equal "Bearer <key>" verbatim.
+    So this replicates vllm.entrypoints.openai.api_server's middleware for the
+    paths vLLM actually guards: OPTIONS is exempt (CORS preflights carry no
+    credentials) and the header must equal "Bearer <key>" verbatim.
+
+    It is deliberately *stricter* in one place. vLLM guards only /v1, which
+    leaves the dev-mode /sleep and /wake_up routes open; see OPEN_PATHS. Being
+    stricter there cannot produce the 401-mid-upload this module exists to
+    prevent, because those routes take no large body -- and the alternative is
+    a public kill switch for the GPU.
 
     Compared in constant time. A naive == leaks the token's prefix through
     response timing, and this endpoint is public on the internet.
@@ -93,7 +110,7 @@ def authorized(request):
         return True
     if request.method == "OPTIONS":
         return True
-    if not request.url.path.startswith("/v1"):
+    if request.url.path in OPEN_PATHS:
         return True
     provided = request.headers.get("authorization", "")
     # Encoded because compare_digest rejects non-ASCII str outright, and the

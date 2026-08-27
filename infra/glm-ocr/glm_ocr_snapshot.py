@@ -42,9 +42,38 @@ from deployment_logging import format_command, redact_command
 # ─── Config ─────────────────────────────────────────────────────────────────
 MODEL_ID = "zai-org/GLM-OCR"
 SERVED_NAME = "glm-ocr"
-GPU = "A10G"
+# Ordered by preference; Modal takes the first type with a free worker.
+#
+# A10G is the baseline this was tuned on. The fallbacks exist because A10G
+# capacity runs out: "waiting to be scheduled on a GPU_A10G worker" in
+# `modal app logs` is a scheduling queue, not an error, and it can leave the
+# endpoint unschedulable for a long time -- long enough that a wake looks like
+# an auth or code failure to every caller upstream.
+#
+# EVERY entry must support bfloat16, because --dtype bfloat16 below is fixed
+# and applies to whichever card gets scheduled. A10G is sm_86, L40S and L4 are
+# sm_89: all Ampere or newer, all fine. T4 (sm_75) must NOT be added here --
+# it would need --dtype float16 and would fail on whatever request happened to
+# land on it, intermittently and unreproducibly.
+#
+# Decode speed tracks memory bandwidth: A10G 600 GB/s, L40S 864, L4 300.
+# GLM-OCR is 0.9B params (~1.8 GB in bf16) and no entry has less than 24 GB,
+# so MAX_MODEL_LEN and GPU_MEMORY_UTILIZATION need no adjustment.
+GPU = ["A10G", "L40S", "L4"]
 MAX_MODEL_LEN = 32768
 GPU_MEMORY_UTILIZATION = 0.90
+
+# Bump this on every key rotation.
+#
+# `startup()` reads API_KEY and hands it to vLLM as --api-key, and the memory
+# snapshot is captured *after* that, so the frozen vLLM process holds the key.
+# `restore()` only calls /wake_up; it never relaunches vLLM. Meanwhile Modal
+# obsoletes a snapshot only on new code or new configuration -- a secret's
+# contents changing is neither. So rotating the secret and redeploying
+# unchanged code can reuse the snapshot that still holds the OLD key, and the
+# rotation silently does nothing. Changing this constant makes the deploy count
+# as new code, which is what forces the key to be re-baked.
+DEPLOY_REVISION = "2026-08-27-gpu-fallback"
 
 MINUTES = 60
 SCALEDOWN_WINDOW = 10 * MINUTES
@@ -168,6 +197,10 @@ class GlmOcrServer:
     @modal.enter(snap=True)
     def startup(self) -> None:
         import os
+
+        # Logged so `modal app logs` can prove which revision baked the key
+        # currently being enforced -- the one thing a 401 cannot tell you.
+        print("deploy revision:", DEPLOY_REVISION)
 
         api_key = os.environ.get("API_KEY", "")
         cmd = [

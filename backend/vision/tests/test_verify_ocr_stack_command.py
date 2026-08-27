@@ -127,6 +127,32 @@ class LiveCommandTests(IsolatedMediaMixin, TestCase):
         self.assertIn("rejected the API key", str(raised.exception))
         self.assertNotIn("secret-value", str(raised.exception))
 
+    def test_markers_are_read_from_the_verbatim_answer_not_the_derived_text(self):
+        """A title line survives in raw_markdown but not in raw_ocr_text.
+
+        `raw_ocr_text` is built from field extraction's label/value line records,
+        so a standalone heading is dropped from it. Checking markers against that
+        field failed every live run against a model that had read the page
+        perfectly. This pins the check to the field that quotes the model.
+        """
+        fake = FakeApiClient()
+        with (
+            mock.patch.object(command_module.Command, "_run_local_checks", return_value=25.0),
+            mock.patch.object(command_module.httpx, "Client", return_value=fake),
+            mock.patch.object(
+                command_module.time, "monotonic",
+                side_effect=_clock_for_submissions(64),
+            ),
+        ):
+            call_command("verify_ocr_stack", live_glm=True, runs=1)
+
+        # The first submission is the single-page PNG. Its derived text really
+        # is missing the marker the command asserts on, so a green run above
+        # proves the command read raw_markdown rather than raw_ocr_text.
+        body = fake.bodies[0]
+        self.assertIn("OCR STACK VERIFICATION", body["raw_markdown"][0]["markdown"])
+        self.assertNotIn("OCR STACK VERIFICATION", body["raw_ocr_text"])
+
 
 class FakeResponse:
     def __init__(self, status_code, body):
@@ -148,6 +174,7 @@ class FakeApiClient:
         self.created_ids = []
         self.file_names = []
         self.storage = None
+        self.bodies = []
 
     def __enter__(self):
         return self
@@ -201,7 +228,11 @@ class FakeApiClient:
                 side="front",
                 page_number=index,
                 raw_markdown=page_text,
-                text=page_text,
+                # Not `page_text`. The real pipeline derives `text` from the
+                # label/value line records, which drops standalone title
+                # lines. A fake that conflates the two cannot catch a check
+                # that reads the derived field where it meant the verbatim one.
+                text=_derived_text(page_text),
                 latency_ms=80,
             )
             page_bodies.append({
@@ -229,15 +260,29 @@ class FakeApiClient:
                 "disagrees_with_mrz": False,
             }
 
-        return FakeResponse(201, {
+        body = {
             "id": read.pk,
-            "raw_ocr_text": "\n".join(page["markdown"] for page in page_bodies),
+            "raw_ocr_text": "\n".join(
+                _derived_text(page["markdown"]) for page in page_bodies
+            ),
             "raw_markdown": page_bodies,
             "extracted_fields": fields,
             "prompt_tokens": read.prompt_tokens,
             "completion_tokens": read.completion_tokens,
             "processing_time_ms": read.processing_time_ms,
-        })
+        }
+        self.bodies.append(body)
+        return FakeResponse(201, body)
+
+
+def _derived_text(markdown):
+    """Approximate what field extraction leaves in `VisionPage.text`.
+
+    The real derivation keeps only lines it paired into label/value records, so
+    a bare title line is dropped. Only that one property matters here: it is
+    what distinguishes the derived field from the verbatim markdown.
+    """
+    return "\n".join(line for line in markdown.splitlines() if ":" in line)
 
 
 def _clock_for_submissions(count):

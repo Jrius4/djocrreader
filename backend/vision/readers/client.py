@@ -30,13 +30,29 @@ WAKE_STATUSES = {502, 503, 504}
 # refused every time, and the retry ladder would spend 48 seconds proving it.
 AUTH_STATUSES = {401, 403}
 
+# Ordered cheapest-and-most-likely first, because rotation is destructive:
+# Modal secret values cannot be read back (`modal secret list` shows names
+# only), so a needless rotation throws away a working credential. The usual
+# cause is a caller holding a stale copy, not a wrong secret -- Docker reads
+# `env_file` once at container creation, so editing backend/.env does nothing
+# until the container is recreated.
 AUTH_HELP = (
-    "The model endpoint rejected the API key. Modal secret values cannot be "
-    "read back (`modal secret list` shows names only), so recover "
-    "deterministically: rotate API_KEY in the Modal secret "
-    "`unlimited-ocr-auth` and GLM_OCR_API_KEY in backend/.env to the same new "
-    "value, redeploy infra/glm-ocr/glm_ocr_snapshot.py so its memory snapshot "
-    "contains the new key, and confirm GLM_OCR_URL points at that deployment."
+    "The model endpoint rejected the API key. Check, in this order: "
+    "(1) whether the key this process holds is stale -- Docker reads "
+    "backend/.env only at container creation, so run "
+    "`docker compose up -d --force-recreate backend` after editing it, and "
+    "restart a local runserver; (2) whether the endpoint accepts the key in "
+    "backend/.env at all, with "
+    "`curl -H \"Authorization: Bearer $GLM_OCR_API_KEY\" $GLM_OCR_URL/v1/models` "
+    "-- a 200 means the deployment is fine and only the caller is wrong, while "
+    "a 401 with no bearer sent looks identical, so send one; (3) that "
+    "GLM_OCR_URL points at the intended deployment. Only if the secret itself "
+    "is genuinely lost, rotate: Modal secret values cannot be read back, so "
+    "set API_KEY in the Modal secret `unlimited-ocr-auth` and GLM_OCR_API_KEY "
+    "in backend/.env to the same new value, bump DEPLOY_REVISION and redeploy "
+    "infra/glm-ocr/glm_ocr_snapshot.py -- the memory snapshot holds the old key "
+    "and Modal only invalidates a snapshot on new code, not on a changed "
+    "secret. See the glm-ocr-ops skill."
 )
 
 

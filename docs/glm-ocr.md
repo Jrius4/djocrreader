@@ -75,8 +75,45 @@ the only thing protecting it. Treat it like a password:
 - It is never logged. The backend logs the endpoint *host* only, and
   `VisionRead.endpoint_host` stores a host, never a URL with credentials.
 - The catalog endpoint's `unavailable_reason` strings never quote it.
-- Rotate with `modal secret create unlimited-ocr-auth API_KEY=... --force`,
-  then **redeploy** — see the trap below.
+- Rotate with `infra/glm-ocr/rotate_key.sh` — but read
+  [Diagnose a 401 before rotating](#diagnose-a-401-before-rotating) first.
+  Rotation is irreversible and is usually the wrong fix.
+
+### Diagnose a 401 before rotating
+
+Rotation throws away a credential that cannot be recovered, so it is the last
+step, not the first. A 401 has three causes and only one of them is the secret.
+
+**A cold endpoint is not a 401.** `/health` and `/v1/models` both answer **503**
+while the container is scaled to zero, and a cold start can queue for minutes
+when A10G capacity is tight (`modal app logs glm-ocr` says so explicitly:
+"waiting to be scheduled on a GPU_A10G worker"). Wake it before concluding
+anything.
+
+**Then ask whether the endpoint accepts the key you have:**
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -H "Authorization: Bearer $GLM_OCR_API_KEY" "$GLM_OCR_URL/v1/models"
+```
+
+A **200** means the secret and the deployment are both fine, and the caller is
+holding a stale copy. That is the common case, because **Docker reads
+`env_file` once, at container creation** — editing `backend/.env` changes
+nothing in a running container:
+
+```bash
+docker compose up -d --force-recreate backend
+```
+
+Compare fingerprints rather than printing secrets — `sha256` of the key in
+`backend/.env` against the one the container actually holds, and if still
+unexplained, against the deployed Modal secret via a throwaway function that
+prints only a hash. The `glm-ocr-ops` skill has the exact commands.
+
+Note that a request sending **no bearer at all** produces the same
+`Invalid or missing bearer token` message as a wrong one, so an unconfigured
+caller looks identical to a rotation problem.
 
 ### Rotating the key: the snapshot holds the old one
 
@@ -92,12 +129,29 @@ Modal's own rule is that "redeploying your Function with new configuration or
 new code" is what makes previous snapshots obsolete. A secret's *contents*
 changing is not code. So rotating means:
 
+There is a second trap inside that one: Modal's rule is *new code or new
+configuration*, and a `modal deploy` of byte-identical code does not
+necessarily qualify. That is why `glm_ocr_snapshot.py` carries a
+`DEPLOY_REVISION` constant which `startup()` prints — bumping it makes the
+deploy unambiguously new code, so the key really is re-baked.
+
+`infra/glm-ocr/rotate_key.sh` does all four steps, in order, without ever
+echoing the key:
+
 ```bash
-uv run modal secret create unlimited-ocr-auth API_KEY=<new> --force
-uv run modal deploy glm_ocr_snapshot.py     # invalidates the snapshot, rebakes the key
+./rotate_key.sh --dry-run   # show what it would do
+./rotate_key.sh
 ```
 
-and putting the same value in `backend/.env` as `GLM_OCR_API_KEY`.
+Manually, it is:
+
+```bash
+uv run modal secret create unlimited-ocr-auth API_KEY=<new> --force
+# same value into backend/.env, infra/glm-ocr/.env, and any consuming repo
+# bump DEPLOY_REVISION in glm_ocr_snapshot.py
+uv run modal deploy glm_ocr_snapshot.py
+docker compose up -d --force-recreate backend   # or the container keeps the old key
+```
 
 Modal secrets cannot be read back, so if the key was never saved anywhere,
 rotating is the only way to get the two sides matching again.

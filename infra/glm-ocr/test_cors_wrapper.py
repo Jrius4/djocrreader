@@ -126,6 +126,20 @@ async def run(wrapper):
         check("/health stays open for the startup probe in glm_ocr_snapshot.py",
               r.status_code == 200, str(r.status_code))
 
+        # VLLM_SERVER_DEV_MODE=1 exposes these, and they do not start with /v1,
+        # so neither vLLM's --api-key middleware nor a prefix test guards them.
+        # Unauthenticated, POST /sleep is a public kill switch for the GPU: it
+        # unloads the weights while /health keeps answering 200, so every later
+        # inference hangs to its timeout with nothing reporting a fault.
+        for route in ("/sleep?level=1", "/wake_up"):
+            r = await c.post(route)
+            check("an unauthenticated {} is refused".format(route.split("?")[0]),
+                  r.status_code == 401, str(r.status_code))
+
+        r = await c.post("/wake_up", headers={"Authorization": "Bearer " + API_KEY})
+        check("...but /wake_up still works with the bearer",
+              r.status_code < 400, str(r.status_code))
+
         r = await c.options("/v1/chat/completions",
                             headers={"Origin": "http://x.test",
                                      "Access-Control-Request-Method": "POST"})
