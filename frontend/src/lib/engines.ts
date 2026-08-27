@@ -13,6 +13,7 @@ export const ENGINE_BADGE: Partial<Record<EngineName, string>> = {
   tesseract: "Local",
   paddle: "Local",
   glm: "GPU",
+  ollama: "Local",
 };
 
 /** The option a fresh form should land on: the default, if it works. */

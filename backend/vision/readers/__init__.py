@@ -19,11 +19,13 @@ reports it and the UI disables the option.
 import importlib
 
 GLM = "glm"
+OLLAMA = "ollama"
 
-READER_NAMES = [GLM]
+READER_NAMES = [GLM, OLLAMA]
 
 _MODULES = {
     GLM: "vision.readers.glm",
+    OLLAMA: "vision.readers.ollama",
 }
 
 
