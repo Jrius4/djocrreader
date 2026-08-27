@@ -18,6 +18,7 @@ class VisionRead(models.Model):
 
     class Reader(models.TextChoices):
         GLM = "glm", "GLM-OCR"
+        OLLAMA = "ollama", "Ollama"
 
     class Error(models.TextChoices):
         READER_UNAVAILABLE = "reader_unavailable", "Reader not configured"

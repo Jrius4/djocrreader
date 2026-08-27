@@ -105,7 +105,7 @@ export interface HistoryItem extends ScanListItem {
 }
 
 /** Which engine read a document. Mirrors GET /api/engines/. */
-export type EngineName = "tesseract" | "paddle" | "glm";
+export type EngineName = "tesseract" | "paddle" | "glm" | "ollama";
 
 /**
  * One entry from the engine catalog. `route` is what keeps the upload form

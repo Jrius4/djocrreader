@@ -208,3 +208,21 @@ GLM_OCR_RETRY_DELAYS = [
 # scales with pixels, so both of these bound what one upload can spend.
 GLM_OCR_MAX_PAGES = int(os.environ.get("GLM_OCR_MAX_PAGES", "10"))
 GLM_OCR_MAX_EDGE_PX = int(os.environ.get("GLM_OCR_MAX_EDGE_PX", "2000"))
+
+# Ollama: a local/LAN OpenAI-compatible VLM endpoint. No per-page cost and no
+# cold starts, so the retry ladder is short and the API key is optional (Ollama
+# does not enforce auth by default). Blank URL means the reader is unavailable,
+# exactly like GLM_OCR_URL.
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "")
+OLLAMA_API_KEY = os.environ.get("OLLAMA_API_KEY", "")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "glm-ocr")
+OLLAMA_PROMPT = os.environ.get("OLLAMA_PROMPT", "Text Recognition:")
+OLLAMA_MAX_TOKENS = int(os.environ.get("OLLAMA_MAX_TOKENS", "2048"))
+OLLAMA_TIMEOUT = int(os.environ.get("OLLAMA_TIMEOUT", "300"))
+OLLAMA_RETRY_DELAYS = [
+    int(delay.strip())
+    for delay in os.environ.get("OLLAMA_RETRY_DELAYS", "0,2,5").split(",")
+    if delay.strip()
+]
+OLLAMA_MAX_PAGES = int(os.environ.get("OLLAMA_MAX_PAGES", "10"))
+OLLAMA_MAX_EDGE_PX = int(os.environ.get("OLLAMA_MAX_EDGE_PX", "2000"))
